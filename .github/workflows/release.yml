@@ -67,17 +67,19 @@ jobs:
 
       - name: 产物清单
         shell: bash
-        run: ls -lh release/ || true
+        run: ls -lh apps/desktop/release/ || true
 
+      # 路径必须带上 apps/desktop：electron-builder 的 directories.output 是相对
+      # app 目录解析的，产物落在 apps/desktop/release，而不是仓库根的 release/。
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
           path: |
-            release/*.exe
-            release/*.dmg
-            release/*.zip
-            release/*.yml
-            release/*.blockmap
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.yml
+            apps/desktop/release/*.blockmap
           if-no-files-found: error
           retention-days: 14
 

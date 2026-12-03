@@ -96,6 +96,18 @@ DesktopPet-${version}-${os}-${arch}.${ext}
 | `LICENSE`、`LICENSE-ASSETS.md` | 应用根目录 | Apache-2.0 §4 要求分发时附许可副本 |
 | 大肥鱼的中英文授权 | `LICENSES/` | CC BY-NC 4.0 要求署名与许可随附 |
 
+## 产物落在哪儿
+
+`build.directories.output` 是 `release`，相对 **app 目录**解析，所以真实路径是：
+
+```
+apps/desktop/release/DesktopPet-0.1.0-win-x64.exe
+apps/desktop/release/DesktopPet-0.1.0-mac-arm64.dmg
+```
+
+CI 的 upload-artifact 路径必须写成 `apps/desktop/release/*`，写成仓库根的 `release/*` 会
+"No files were found"——这个错误很难看出来，因为打包阶段是成功的。
+
 ## 检查清单
 
 发布前：
