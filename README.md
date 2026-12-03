@@ -25,7 +25,7 @@
 ```bash
 npm install
 npm run dev          # 构建并启动
-npm test             # 37 项：core 状态机 13 + 导入链路 18 + 设置 6
+npm test             # 53 项：core 状态机 13 + 导入链路 18 + 设置 6 + 热更新 16
 npm run typecheck
 ```
 
@@ -58,6 +58,35 @@ npm run smoke -- "D:\path\to\pack.zip"
 
 它验三件单测验不了的事：Chromium 真能解 alpha WebM、窗口真的是透明的、8 个状态真的换画面。
 
+**本地热更新**（内测通道，不联网、不签名）：
+
+```bash
+npm run update:pack -- --version 0.1.1 --notes "修好更新横幅"
+# → apps/desktop/updates-out/{update.json, update-0.1.1.zip}
+# 把这两个文件一起复制到 面板 → 设置 → 更新目录
+```
+
+放进去面板顶部就会自己出现横幅，点“立即更新”不关程序就换掉渲染层。
+改了主进程的包在打包态只会说“请换安装包”——Electron 不支持热替换主进程，
+我们不假装能。详见 [运行时更新方案](docs/design/运行时更新方案.md)。
+
+更新链路自己也有冒烟（真窗口 + 好包/坏包两趟）：
+
+```bash
+npm run smoke:update
+# → apps/desktop/.smoke-update/{good,bad}/{report.json, panel.png, settings.png}
+```
+
+第 2 趟故意塞一个一执行就抛错的 `debug.js`，用来证明“坏更新会被回滚、桌面不会白屏”。
+
+**面板 UI 审计**（可测量项的回归，不需要人看图）：
+
+```bash
+npm run audit:ui              # 五个视图：溢出、字号、点击目标、对比度、截断
+npm run audit:ui -- --banner  # 额外把更新横幅撑出来，量它带来的位移
+# → apps/desktop/.ui-audit/{panel,library,plugins,settings,debug}.png + report.json
+```
+
 打包（**内测阶段不需要**，直接发源码目录或 `npm run dev` 即可）：
 
 ```bash
@@ -84,12 +113,15 @@ apps/desktop/
     media-url.ts        URL 拼装（不 import electron，所以能被单测）
     character-store.ts  角色包导入与恢复
     state-host.ts       状态宿主（唯一写入点）
+    update.ts           本地热更新：发现/应用/回滚（不 import electron，可单测）
     dev-panel.ts        调试面板窗口
   src/preload/          contextBridge 白名单
   src/renderer/pet/     桌宠页（无框架，两个 <video> 交叉淡化）
   src/renderer/debug/   假事件面板
   src/shared/ipc.ts     两端共用的契约
   scripts/smoke.mjs     真窗口冒烟 + 截图
+  scripts/build-update.mjs  打本地热更新包（可复现、带 sha256）
+  scripts/smoke-update.mjs  更新链路冒烟：好包热更 + 坏包回滚
   test/                 导入链路单测
 ```
 
@@ -132,6 +164,7 @@ apps/desktop/
 
 - [产品定位分析](docs/产品定位分析.md) —— 人群、两阶段定位、平台策略、取舍与风险（**定方向先读这份**）
 - [MVP方案](docs/MVP方案.md) —— 范围、阶段、验收、工作量
+- [运行时更新方案](docs/design/运行时更新方案.md) —— 本地热更新的边界、磁盘格式、回滚与验收
 - `docs/design/` —— 表现层方案、架构设计、可行性评估等上游设计文档（接入类文档属于二阶段）
 
 ---
@@ -152,6 +185,11 @@ apps/desktop/
 | 五视图固定面板 | 过 | 900×560 固定，左栏角色常驻；五个视图都在真窗口里截过 |
 | 主题切换不挪布局 | 过 | 切亮/暗只换 CSS 变量，两屏叠图无位移 |
 | 设置文件的容错 | 过 | 5 项单测：缺文件 / 坏 JSON / 非法值 / 落盘读回 / 三档单调 |
+| 热更新：发现 / 应用 / 版本比较 / 路径穿越 / zip 炸弹 / 角色随包 | 过 | 16 项单测（`test/update.test.mjs`） |
+| 热更新：好包真机热更（窗口不退出、位置比例不丢） | 过 | `smoke:update` 第 1 趟：`phase: applied`，生效版本 0.1.1 |
+| 热更新：坏渲染层自动回滚 | 过 | `smoke:update` 第 2 趟：故意抛错的 `debug.js` → 回滚，版本回到 0.1.0 |
+| 打包态动了主进程只报“换安装包” | 过 | 单测 + 代码路径：`packaged` 时不写任何文件 |
+| 更新横幅与设置页“更新目录”行 | 过 | 冒烟 OCR 读到“已更新到…无需重启”/“更新失败…重试”；DOM 探测行宽 420px、底边 380 < 560 |
 | 8 态真的换画面 | **部分** | `idle` vs `waiting` 差异明显；thinking/working/done/error 四态仍回落 idle（包缺 `working`） |
 | macOS 全部图形行为 | **未验** | 开发机为 Windows |
 
@@ -161,7 +199,11 @@ apps/desktop/
 
 | 限制 | 状态 |
 |---|---|
-| macOS 侧的 `type:'panel'` / `focusable:false` / `acceptFirstMouse` / `roundedCorners` | 按源码与文档实现，**开发机为 Windows，尚无真机验证** |
+| macOS 侧的 `type:'panel'` / `focusable:false` / `acceptFirstMouse` / `roundedCorners` | 按源码与文档实现，**尚无真机验证** |
+| 热更新的 Windows 侧（`fs.watch` 抖动、路径大小写冲突） | 全链路已在 macOS 跑通（16 项单测 + 真窗口冒烟）；Windows 真机尚未复测 |
+| 主进程 / preload 热替换 | **不做**。Electron 无此能力；打包态遇到这类包只提示换安装包 |
+| 更新签名与验签 | 不做（内测不签名）；给了 `sha256` 就校验，没给只记日志 |
+| 联网自动更新 | 不做。一阶段只内测，装 updater 只会换来“更新失败后打不开” |
 | Windows 独占全屏（DirectX exclusive）之上不显示 | 技术无解，如实标注 |
 | 签名与公证产物 | 必须在 macOS 上构建，且需 Apple Developer 账号；**内测阶段不做** |
 | 多宠物并存 | 架构已留位（一宠一窗），MVP 只跑一只 |

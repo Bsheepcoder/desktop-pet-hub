@@ -307,6 +307,39 @@ async function materialize(
 }
 
 /**
+ * 从"已经在内存里的角色目录"安装（热更新用）。
+ *
+ * 与 `importPack` 共用同一套解析与落盘逻辑，唯一的区别是 **id 由调用方给定**：
+ * 同一个角色更新两次是覆盖，不会在角色库里越攒越多。
+ */
+export async function installEntries(
+  files: Record<string, Uint8Array>,
+  charactersRoot: string,
+  id: string,
+): Promise<ImportedCharacter> {
+  if (!id || /[\\/]/.test(id) || id.includes("..")) {
+    throw new PackError(`角色 id 非法：${id}`);
+  }
+  const dest = path.join(charactersRoot, id);
+  if (path.relative(charactersRoot, dest).startsWith("..")) {
+    throw new PackError(`角色 id 越界：${id}`);
+  }
+
+  const entries = indexEntries(files);
+  const raw = parsePack(entries);
+
+  // 覆盖前先删干净：否则上一版留下的旧动作文件会被 loadInstalled 读到
+  await rm(dest, { recursive: true, force: true });
+  await mkdir(dest, { recursive: true });
+  try {
+    return await materialize(raw, entries, { kind: "copy", dest }, id);
+  } catch (e) {
+    await rm(dest, { recursive: true, force: true });
+    throw e;
+  }
+}
+
+/**
  * 头像的约定：包里有 `portrait.png` 就用它（成品包推荐），否则退到母图。
  * 两者都没就空着——面板会什么都不显示，而不是挂一个破图。
  */

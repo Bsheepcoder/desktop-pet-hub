@@ -21,3 +21,8 @@ packs/dev/
 # 冒烟测试产物（截图 + 临时 userData）
 apps/desktop/.smoke-userdata/
 apps/desktop/.smoke-shots/
+
+# 本地热更新包（出包脚本产物）
+apps/desktop/updates-out/
+apps/desktop/.smoke-update/
+apps/desktop/.ui-audit/

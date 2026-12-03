@@ -140,6 +140,76 @@ function render(status: DebugStatus): void {
     if (document.activeElement !== el) el.value = String(status.settings.scale);
     paintSlider(el, status.settings.scale);
   }
+
+  renderUpdate(status);
+}
+
+/**
+ * 更新横幅。
+ *
+ * 三条规矩（与面板其他文字一致）：
+ *  1. 不出现百分比、不编造进度；
+ *  2. "需要重启"就写"需要重启"，不写成"更新成功"；
+ *  3. 阶段由主进程给，这里不自己推断。
+ */
+function renderUpdate(status: DebugStatus): void {
+  const u = status.update;
+  const bar = $("update-bar");
+  const text = $("update-text");
+  const apply = $<HTMLButtonElement>("update-apply");
+  const toggle = $<HTMLButtonElement>("update-toggle");
+  const notes = $("update-notes");
+
+  bar.dataset.phase = u.phase;
+  bar.hidden = u.phase === "idle";
+  if (u.phase === "idle") return;
+
+  apply.disabled = false;
+  notes.hidden = true;
+
+  switch (u.phase) {
+    case "available":
+      text.textContent = `发现 ${u.version}（当前 ${u.current}）`;
+      apply.textContent = "立即更新";
+      renderNotes(notes, u.notes);
+      toggle.hidden = u.notes.length === 0;
+      break;
+    case "applying":
+      text.textContent = "正在更新…";
+      apply.disabled = true;
+      toggle.hidden = true;
+      break;
+    case "applied":
+      text.textContent = `已更新到 ${u.current}，无需重启`;
+      apply.textContent = "已生效";
+      apply.disabled = true;
+      toggle.hidden = true;
+      break;
+    case "needs-restart":
+      text.textContent = `${u.version} 需要重启一次`;
+      apply.textContent = "重启";
+      toggle.hidden = true;
+      break;
+    case "needs-install":
+      text.textContent = "这个包改动了主程序，请换安装包";
+      apply.textContent = "打开更新目录";
+      toggle.hidden = true;
+      break;
+    case "error":
+      text.textContent = u.error ? `更新失败：${u.error}` : "更新失败";
+      apply.textContent = "重试";
+      toggle.hidden = true;
+      break;
+  }
+}
+
+function renderNotes(host: HTMLElement, list: string[]): void {
+  host.textContent = "";
+  for (const line of list) {
+    const p = document.createElement("p");
+    p.textContent = line;
+    host.append(p);
+  }
 }
 
 function show(view: PanelView | "empty"): void {
@@ -271,6 +341,9 @@ function textBlock(name: string, note: string): HTMLElement {
 }
 
 function renderSettings(status: DebugStatus): void {
+  $("s-update-dir").textContent = status.update.inboxDir;
+  $("s-update-dir").title = status.update.inboxDir;
+
   const seg = $("s-theme");
   const index = Math.max(0, THEME_ORDER.indexOf(status.settings.theme));
   const thumb = seg.querySelector<HTMLElement>(".seg-thumb");
@@ -453,12 +526,36 @@ function wire(): void {
 
   $("e-import").addEventListener("click", () => void bridge.importPack());
   $("s-quit").addEventListener("click", () => bridge.quit());
+
+  $("s-update-open").addEventListener("click", () => bridge.openUpdateFolder());
+
+  $("update-toggle").addEventListener("click", () => {
+    const notes = $("update-notes");
+    notes.hidden = !notes.hidden;
+  });
+
+  // 点完一次就把按钮按住：主进程在写盘，重复点击只会拿到 "正在更新"
+  $("update-apply").addEventListener("click", async () => {
+    const u = latest?.update;
+    if (!u) return;
+    if (u.phase === "needs-install") {
+      bridge.openUpdateFolder();
+      return;
+    }
+
+    $<HTMLButtonElement>("update-apply").disabled = true;
+    const r = await bridge.applyUpdate();
+    // restarted 为真时进程正在退出，不要碰 DOM
+    if (!r.restarted) render(await bridge.getStatus());
+  });
 }
 
 async function boot(): Promise<void> {
   wire();
   bridge.onStatus((s) => render(s));
   render(await bridge.getStatus());
+  // 主进程用它判断"新渲染层真的跑起来了"：更新失败时靠它触发回滚
+  (window as unknown as { __PANEL_BOOTED__: boolean }).__PANEL_BOOTED__ = true;
 }
 
 void boot();

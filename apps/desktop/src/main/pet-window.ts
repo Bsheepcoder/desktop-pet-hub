@@ -90,6 +90,21 @@ export class PetWindow {
     this.show();
   }
 
+  /** 等桌宠页自己报告启动完成（与面板同一套哨兵机制）。 */
+  async waitBooted(expr: string, timeoutMs = 2500): Promise<boolean> {
+    if (this.win.isDestroyed()) return true;
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        if (await this.win.webContents.executeJavaScript(expr)) return true;
+      } catch {
+        /* 页面还在导航，下一轮再试 */
+      }
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    return false;
+  }
+
   private shown = false;
 
   private show(): void {

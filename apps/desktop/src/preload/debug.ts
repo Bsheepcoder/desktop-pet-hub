@@ -5,6 +5,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 
 import type {
+  ApplyResult,
   DebugBridge,
   DebugStatus,
   PanelView,
@@ -31,12 +32,8 @@ const bridge: DebugBridge = {
   useCharacter: (id: string) => ipcRenderer.invoke("characters:use", id) as Promise<DebugStatus>,
   importPack: () => ipcRenderer.invoke("debug:import") as Promise<{ ok: boolean; message: string }>,
   checkUpdate: () => ipcRenderer.invoke("update:check") as Promise<DebugStatus>,
-  applyUpdate: () =>
-    ipcRenderer.invoke("update:apply") as Promise<{
-      ok: boolean;
-      message: string;
-      restarted: boolean;
-    }>,
+  applyUpdate: () => ipcRenderer.invoke("update:apply") as Promise<ApplyResult>,
+  openUpdateFolder: () => ipcRenderer.send("update:open-folder"),
   closePanel: () => ipcRenderer.send("panel:close"),
   quit: () => ipcRenderer.send("app:quit"),
 };

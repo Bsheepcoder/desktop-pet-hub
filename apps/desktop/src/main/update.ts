@@ -5,30 +5,53 @@
  * 只会带来「更新失败后应用打不开」这一类问题。所以这里只做**本地**通道：
  * 你把一个更新包放进目录，应用自己发现、自己换，不用关程序。
  *
- * 两种更新，界限必须说清楚：
- *  - **热更新（requiresRestart: false）**：只换渲染层文件（面板 / 桌宠页）
- *    与角色资源。窗口 reload 一次就生效，进程不退出。
- *  - **需要重启（requiresRestart: true）**：动了主进程（src/main、preload）。
- *    Electron 不支持热替换主进程，所以按钮会 `app.relaunch()`——那是诚实的重启，
- *    不是"假装没关"。
+ * 两条铁律：
+ *  - **内容即真相**。包能不能热，看 zip 里实际有什么目录，不看 update.json 自述的
+ *    `requiresRestart`。自述字段会说谎，解压结果不会。
+ *  - **先写后换，永远留退路**。任何一次应用都是 staging → applied，换下来的先落
+ *    previous。桌面上的那只不能因为一次坏更新变成白屏。
  *
  * 目录约定（都在 userData 下，不碰安装目录）：
- *   updates/update.json        清单：版本、日期、更新说明、包文件名
- *   updates/<包名>.zip         包：内部是 renderer/... 的相对路径
- *   update/                    已应用的渲染层（优先生效）
- *   update/version.json        已应用的版本号
+ *   updates/update.json         投递清单：版本、日期、说明、包文件名
+ *   updates/<包名>.zip          包：renderer/... characters/...（可选的 main/ preload/）
+ *   update/state.json           唯一真相：当前版本、上一版、是否待验证
+ *   update/applied/renderer/    已应用的渲染层（优先生效）
+ *   update/previous/renderer/   回滚目标（只留一份）
+ *   update/staging/             解压中；启动时无条件清掉
+ *   update/broken/<时间戳>/      回滚下来的坏版本，留证据，只保留最近两份
+ *
+ * **这个文件不许 import electron。** 所有需要窗口的判定都在 main.ts，
+ * 这样 §九 的十几个用例才能用普通 node 跑。
  */
 
-import { existsSync } from "node:fs";
-import { copyFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { existsSync, watch, type FSWatcher } from "node:fs";
+import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { unzipSync } from "fflate";
 
-import type { UpdateState } from "../shared/ipc";
+import { installEntries } from "./character-store";
+import type { ApplyResult, UpdateChanges, UpdateState } from "../shared/ipc";
 
 /** 编译进主进程的版本。热更新后实际生效的版本可能比它新。 */
 export const APP_VERSION = "0.1.0";
+
+/** 包内必须齐全的文件。缺一个就整包拒绝——不做"部分应用"。 */
+const REQUIRED = [
+  "renderer/debug/index.html",
+  "renderer/debug/debug.js",
+  "renderer/pet/index.html",
+  "renderer/pet/pet.js",
+];
+
+const ALLOWED_EXT = /\.(html|css|js|json|woff2|woff|png|jpe?g|webp|svg|gif|webm|mp4)$/i;
+
+const MAX_ENTRIES = 2000;
+const MAX_TOTAL_BYTES = 200 * 1024 * 1024;
+const MAX_FILE_BYTES = 50 * 1024 * 1024;
+const MAX_RATIO = 200;
+const KEEP_BROKEN = 2;
 
 interface Manifest {
   version?: string;
@@ -36,67 +59,174 @@ interface Manifest {
   notes?: string[];
   files?: string;
   requiresRestart?: boolean;
+  allowDowngrade?: boolean;
+  sha256?: string;
 }
 
-export interface AppliedVersion {
+interface PersistedState {
   version: string;
   appliedAt: number;
+  previous?: { version: string; appliedAt: number };
+  pendingVerify?: boolean;
 }
+
+/** 解压并归类之后的结果。纯数据，单测直接打它。 */
+export interface PackPlan {
+  renderer: Record<string, Uint8Array>;
+  characters: { name: string; files: Record<string, Uint8Array> }[];
+  main: Record<string, Uint8Array>;
+  preload: Record<string, Uint8Array>;
+  changes: UpdateChanges;
+  hasRequired: boolean;
+  ignored: number;
+}
+
+interface Pending {
+  manifest: Manifest;
+  zipPath: string;
+  files: Record<string, Uint8Array>;
+  plan: PackPlan;
+  size: number;
+  mtimeMs: number;
+}
+
+const EMPTY_CHANGES: UpdateChanges = { renderer: 0, characters: 0, main: 0, preload: 0 };
 
 export class UpdateService {
   private state: UpdateState;
-  private manifest: Manifest | undefined;
-  private zipPath: string | undefined;
+  private persisted: PersistedState | undefined;
+  private pending: Pending | undefined;
+  private watcher: FSWatcher | undefined;
+  private onChange: ((s: UpdateState) => void) | undefined;
+  private applying = false;
 
   constructor(
     private readonly opts: {
-      /** 放 update.json 与 zip 的目录。 */
+      /** 投递箱：update.json 与 zip 放这儿。 */
       inboxDir: string;
-      /** 已应用的渲染层放这儿；存在就优先用它。 */
+      /** 已应用区根目录（`update/`）。 */
       appliedDir: string;
-      versionFile: string;
+      /** 打包态：动了主进程只能换安装包。 */
+      packaged: boolean;
+      /** 角色落到哪儿；不传就跳过 characters/（单测用）。 */
+      charactersRoot?: string;
+      /** 开发态覆盖 dist/main、dist/preload 的根（`apps/desktop/dist`）。 */
+      devDistRoot?: string;
     },
   ) {
     this.state = {
-      available: false,
+      phase: "idle",
       version: APP_VERSION,
       current: APP_VERSION,
       releasedAt: undefined,
       notes: [],
       requiresRestart: false,
-      applied: false,
+      changes: { ...EMPTY_CHANGES },
+      previous: undefined,
+      appliedAt: undefined,
       error: undefined,
+      inboxDir: opts.inboxDir,
     };
   }
 
-  /** 当前实际生效的版本：热更新过就用更新后的版本号。 */
-  async currentVersion(): Promise<string> {
-    try {
-      const raw = JSON.parse(await readFile(this.opts.versionFile, "utf8")) as AppliedVersion;
-      return typeof raw.version === "string" ? raw.version : APP_VERSION;
-    } catch {
-      return APP_VERSION;
-    }
+  // ── 路径 ───────────────────────────────────────────────
+
+  private get appliedRoot(): string {
+    return path.join(this.opts.appliedDir, "applied");
+  }
+
+  private get previousRoot(): string {
+    return path.join(this.opts.appliedDir, "previous");
+  }
+
+  private get stagingRoot(): string {
+    return path.join(this.opts.appliedDir, "staging");
+  }
+
+  private get brokenRoot(): string {
+    return path.join(this.opts.appliedDir, "broken");
+  }
+
+  private get stateFile(): string {
+    return path.join(this.opts.appliedDir, "state.json");
   }
 
   /**
-   * 渲染层根目录：热更新过就用 `update/renderer`，否则用安装目录里的那份。
+   * 启动前必须 await 一次。
+   *
+   * 顺序有硬要求：**回滚发生在建窗之前**。窗口一旦用坏渲染层加载过，
+   * 再回滚就是一次白屏闪烁。
+   */
+  async init(): Promise<void> {
+    await mkdir(this.opts.inboxDir, { recursive: true });
+    await mkdir(this.opts.appliedDir, { recursive: true });
+
+    // 上次被杀留下的半成品：无条件清掉
+    await rm(this.stagingRoot, { recursive: true, force: true });
+    await this.pruneBroken();
+
+    this.persisted = await this.readState();
+
+    if (this.persisted?.pendingVerify) {
+      // 上一次更新还没通过启动检查（进程在验证前就退出了）
+      await this.rollback("上次更新未通过启动检查");
+      return;
+    }
+
+    // applied 存在但不完整：当它没更新过，回落安装目录
+    if (existsSync(this.appliedRoot) && !(await this.hasUsableRenderer(this.appliedRoot))) {
+      await this.discardApplied("applied 目录不完整");
+      return;
+    }
+
+    if (this.persisted) {
+      this.state = {
+        ...this.state,
+        version: this.persisted.version,
+        current: this.persisted.version,
+        appliedAt: this.persisted.appliedAt,
+        previous: this.persisted.previous,
+      };
+    }
+  }
+
+  get(): UpdateState {
+    return { ...this.state, changes: { ...this.state.changes }, notes: [...this.state.notes] };
+  }
+
+  async currentVersion(): Promise<string> {
+    if (!this.persisted) this.persisted = await this.readState();
+    return this.persisted?.version ?? APP_VERSION;
+  }
+
+  /**
+   * 渲染层根目录：热更新过就用 `update/applied`，否则用安装目录里的那份。
    * 两个窗口都从这一处取，所以"换掉面板"和"换掉桌宠页"是同一件事。
    */
   async rendererRoot(fallback: string): Promise<string> {
-    const applied = path.join(this.opts.appliedDir, "renderer");
-    if (existsSync(path.join(applied, "debug", "index.html"))) return applied;
+    if (await this.hasUsableRenderer(this.appliedRoot)) return this.appliedRoot;
     return fallback;
   }
 
-  /** 扫一遍更新目录。失败不抛，写进 state.error 让面板如实显示。 */
+  // ── 发现 ───────────────────────────────────────────────
+
+  /** 扫一遍投递箱。失败不抛，写进 state.error 让面板如实显示。 */
   async check(): Promise<UpdateState> {
     const current = await this.currentVersion();
-    const manifestPath = path.join(this.opts.inboxDir, "update.json");
+    this.pending = undefined;
 
+    const manifestPath = path.join(this.opts.inboxDir, "update.json");
     if (!existsSync(manifestPath)) {
-      this.state = { ...this.state, available: false, version: current, current, error: undefined };
-      return this.state;
+      this.state = {
+        ...this.state,
+        phase: "idle",
+        version: current,
+        current,
+        notes: [],
+        changes: { ...EMPTY_CHANGES },
+        error: undefined,
+      };
+      return this.get();
     }
 
     try {
@@ -104,122 +234,514 @@ export class UpdateService {
       const version = String(manifest.version ?? "").trim();
       if (!version) throw new Error("update.json 缺 version");
 
-      const zipName = manifest.files ?? "update.zip";
+      // 包名只能是投递箱下的直接子文件，不接受任何路径
+      const zipName = String(manifest.files ?? "update.zip").trim();
+      if (!zipName || /[\\/]/.test(zipName) || zipName.includes("..")) {
+        throw new Error(`包名非法：${zipName}`);
+      }
       const zipPath = path.join(this.opts.inboxDir, zipName);
       if (!existsSync(zipPath)) throw new Error(`找不到更新包 ${zipName}`);
 
-      const newer = compareVersion(version, current) > 0;
-      this.manifest = manifest;
-      this.zipPath = newer ? zipPath : undefined;
+      const bytes = new Uint8Array(await readFile(zipPath));
+      if (manifest.sha256 && sha256(bytes) !== String(manifest.sha256).toLowerCase()) {
+        throw new Error("更新包校验失败（sha256 不符）");
+      }
+
+      const files = this.readZip(bytes);
+      const plan = planPack(files);
+
+      if (!plan.hasRequired) {
+        throw new Error(`包里缺 ${REQUIRED.filter((r) => !plan.renderer[r.slice("renderer/".length)]).join(" 或 ")}`);
+      }
+
+      const requiresRestart = plan.changes.main > 0 || plan.changes.preload > 0;
+      const newer = compareVersion(version, current) > 0 || manifest.allowDowngrade === true;
+
+      if (!newer) {
+        this.state = {
+          ...this.state,
+          phase: "idle",
+          version: current,
+          current,
+          requiresRestart,
+          changes: plan.changes,
+          notes: notesOf(manifest),
+          releasedAt: manifest.releasedAt,
+          error: undefined,
+        };
+        return this.get();
+      }
+
+      const st = await stat(zipPath);
+      this.pending = { manifest, zipPath, files, plan, size: st.size, mtimeMs: st.mtimeMs };
 
       this.state = {
-        available: newer,
+        ...this.state,
+        phase: requiresRestart && this.opts.packaged ? "needs-install" : "available",
         version,
         current,
         releasedAt: manifest.releasedAt,
-        notes: Array.isArray(manifest.notes) ? manifest.notes.map(String) : [],
-        requiresRestart: manifest.requiresRestart === true,
-        applied: false,
-        error: newer ? undefined : undefined,
+        notes: notesOf(manifest),
+        requiresRestart,
+        changes: plan.changes,
+        error: undefined,
       };
-      return this.state;
+      return this.get();
     } catch (e) {
-      this.manifest = undefined;
-      this.zipPath = undefined;
+      this.pending = undefined;
       this.state = {
         ...this.state,
-        available: false,
-        current,
+        phase: "error",
         version: current,
-        error: String(e instanceof Error ? e.message : e),
+        current,
+        notes: [],
+        requiresRestart: false,
+        changes: { ...EMPTY_CHANGES },
+        error: message(e),
       };
-      return this.state;
+      return this.get();
     }
   }
 
-  get(): UpdateState {
-    return this.state;
+  /** 监视投递箱（400ms 防抖：Windows 上一次写入会触发多条事件）。 */
+  watch(onChange: (s: UpdateState) => void): () => void {
+    this.onChange = onChange;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      this.watcher = watch(this.opts.inboxDir, { persistent: false }, () => {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+          void this.check().then((s) => this.onChange?.(s));
+        }, 400);
+      });
+      this.watcher.on("error", () => this.closeWatcher());
+    } catch {
+      // 某些网络盘不支持 watch：退化成"打开面板时检查一次"
+      this.closeWatcher();
+    }
+    return () => this.closeWatcher();
   }
 
+  private closeWatcher(): void {
+    this.watcher?.close();
+    this.watcher = undefined;
+  }
+
+  // ── 应用 ───────────────────────────────────────────────
+
   /**
-   * 应用更新。返回 `requiresRestart` 由调用方决定是 reload 还是 relaunch。
+   * 应用更新。只写盘，不碰窗口——reload / relaunch 由调用方决定。
    *
    * 顺序刻意是"先写到临时目录，再整体替换"：解压到一半失败，
    * 原来的渲染层还是完整的——桌面上的那只不会因为一次坏更新变成白屏。
    */
-  async apply(): Promise<{ ok: boolean; message: string; requiresRestart: boolean }> {
-    const manifest = this.manifest;
-    const zipPath = this.zipPath;
-    if (!manifest || !zipPath) {
-      return { ok: false, message: "没有可应用的更新", requiresRestart: false };
+  async apply(): Promise<ApplyResult> {
+    const pending = this.pending;
+    if (!pending) {
+      return { ok: false, phase: "idle", message: "没有可应用的更新", restarted: false };
+    }
+    if (this.applying) {
+      return { ok: false, phase: "applying", message: "正在更新，请稍候", restarted: false };
     }
 
-    const staging = path.join(this.opts.appliedDir, ".staging");
-    const requiresRestart = manifest.requiresRestart === true;
+    const { manifest, plan } = pending;
+    const version = String(manifest.version);
 
+    // 打包态动了主进程：不写任何文件，直说换安装包
+    if (this.opts.packaged && (plan.changes.main > 0 || plan.changes.preload > 0)) {
+      this.state = { ...this.state, phase: "needs-install" };
+      return {
+        ok: false,
+        phase: "needs-install",
+        message: "这个包改动了主程序，需换新的安装包",
+        restarted: false,
+      };
+    }
+
+    this.applying = true;
+    this.state = { ...this.state, phase: "applying", error: undefined };
+    this.onChange?.(this.get());
+
+    const staging = this.stagingRoot;
     try {
+      // TOCTOU：check 之后包可能被换掉
+      const st = await stat(pending.zipPath);
+      if (st.size !== pending.size || st.mtimeMs !== pending.mtimeMs) {
+        this.applying = false;
+        return {
+          ok: false,
+          phase: "error",
+          message: "更新包在应用前被改动，请重新检查",
+          restarted: false,
+        };
+      }
+
       await rm(staging, { recursive: true, force: true });
       await mkdir(staging, { recursive: true });
 
-      const files = unzipSync(new Uint8Array(await readFile(zipPath)));
-      let rendererFiles = 0;
+      await this.writeRenderer(plan, staging);
+      await this.installCharacters(plan);
+      await this.swapRenderer(staging);
+      await this.writeState({
+        version,
+        appliedAt: Date.now(),
+        previous: this.persisted
+          ? { version: this.persisted.version, appliedAt: this.persisted.appliedAt }
+          : undefined,
+        pendingVerify: true,
+      });
 
-      for (const [name, bytes] of Object.entries(files)) {
-        const safe = safeEntry(name);
-        if (!safe) continue;
-        if (!safe.startsWith("renderer/")) continue; // 这一版只换渲染层
-        const out = path.join(staging, safe);
-        if (path.relative(staging, out).startsWith("..")) continue;
-        await mkdir(path.dirname(out), { recursive: true });
-        await writeFile(out, bytes);
-        rendererFiles += 1;
+      // 开发态才允许覆盖主进程产物；打包态前面已经拒绝
+      if (!this.opts.packaged && (plan.changes.main > 0 || plan.changes.preload > 0)) {
+        await this.installMain(plan);
       }
 
-      if (rendererFiles === 0) {
-        await rm(staging, { recursive: true, force: true });
-        return { ok: false, message: "更新包里没有 renderer/ 文件", requiresRestart };
-      }
+      const requiresRestart = plan.changes.main > 0 || plan.changes.preload > 0;
+      this.persisted = {
+        version,
+        appliedAt: Date.now(),
+        previous: this.persisted
+          ? { version: this.persisted.version, appliedAt: this.persisted.appliedAt }
+          : undefined,
+        pendingVerify: true,
+      };
+      this.pending = undefined;
+      this.applying = false;
 
-      // 整体替换：旧目录先挪走再删，避免中途失败留下半个渲染层
-      const target = path.join(this.opts.appliedDir, "renderer");
-      const old = path.join(this.opts.appliedDir, ".old");
-      await rm(old, { recursive: true, force: true });
-      if (existsSync(target)) await copyDir(target, old);
-      await rm(target, { recursive: true, force: true });
-      await copyDir(staging, target);
-      await rm(staging, { recursive: true, force: true });
-
-      await mkdir(this.opts.appliedDir, { recursive: true });
-      await writeFile(
-        this.opts.versionFile,
-        JSON.stringify({ version: manifest.version, appliedAt: Date.now() }, null, 2),
-        "utf8",
-      );
-
-      const version = String(manifest.version);
       this.state = {
         ...this.state,
-        available: false,
-        current: version,
+        phase: requiresRestart ? "needs-restart" : "applied",
         version,
-        applied: true,
+        current: version,
+        requiresRestart,
+        appliedAt: this.persisted.appliedAt,
+        previous: this.persisted.previous,
         error: undefined,
       };
+      this.onChange?.(this.get());
 
       return {
         ok: true,
+        phase: this.state.phase,
         message: requiresRestart
-          ? `已更新到 ${version}，需要重启一次才生效`
+          ? `已替换到 ${version}，需要重启一次才生效`
           : `已更新到 ${version}，无需重启`,
-        requiresRestart,
+        restarted: false,
       };
     } catch (e) {
+      this.applying = false;
       await rm(staging, { recursive: true, force: true });
-      const message = String(e instanceof Error ? e.message : e);
-      this.state = { ...this.state, error: message };
-      return { ok: false, message: `更新失败：${message}`, requiresRestart };
+      this.pending = undefined;
+      const msg = message(e);
+      this.state = { ...this.state, phase: "error", error: msg };
+      this.onChange?.(this.get());
+      return { ok: false, phase: "error", message: `更新失败：${msg}`, restarted: false };
     }
   }
+
+  /**
+   * 回滚到上一版，返回可用的渲染层根（没有可用版本就 undefined，调用方回落安装目录）。
+   *
+   * 只回滚一格。不做"回滚到任意历史版本"——那是版本管理器的活，
+   * 这里只需要"别白屏"。
+   */
+  async rollback(reason: string): Promise<string | undefined> {
+    try {
+      const stamp = String(Date.now());
+      const brokenDir = path.join(this.brokenRoot, stamp);
+      await mkdir(brokenDir, { recursive: true });
+
+      if (existsSync(this.appliedRoot)) {
+        await moveDir(this.appliedRoot, path.join(brokenDir, "applied"));
+      }
+
+      const prev = this.persisted?.previous;
+      let restored: string | undefined;
+
+      if (prev && existsSync(this.previousRoot)) {
+        await moveDir(this.previousRoot, this.appliedRoot);
+        this.persisted = { version: prev.version, appliedAt: prev.appliedAt };
+        restored = this.appliedRoot;
+      } else {
+        this.persisted = undefined;
+      }
+
+      await this.writeState(this.persisted);
+      await this.pruneBroken();
+
+      const current = this.persisted?.version ?? APP_VERSION;
+      this.state = {
+        ...this.state,
+        phase: "error",
+        version: current,
+        current,
+        requiresRestart: false,
+        changes: { ...EMPTY_CHANGES },
+        previous: undefined,
+        appliedAt: this.persisted?.appliedAt,
+        error: reason,
+      };
+      this.pending = undefined;
+      this.onChange?.(this.get());
+      return restored;
+    } catch (e) {
+      this.state = { ...this.state, phase: "error", error: `回滚失败：${message(e)}` };
+      this.onChange?.(this.get());
+      return undefined;
+    }
+  }
+
+  /** 首次启动时把旧的 `version.json` 迁移成 `state.json`，之后只维护一条读路径。 */
+  private async readState(): Promise<PersistedState | undefined> {
+    try {
+      const raw = JSON.parse(await readFile(this.stateFile, "utf8")) as PersistedState;
+      if (typeof raw.version !== "string" || !raw.version) return undefined;
+      return {
+        version: raw.version,
+        appliedAt: Number(raw.appliedAt) || Date.now(),
+        previous: isPrevious(raw.previous) ? raw.previous : undefined,
+        pendingVerify: raw.pendingVerify === true,
+      };
+    } catch {
+      /* 没有 state.json，试旧格式 */
+    }
+
+    try {
+      const legacy = JSON.parse(
+        await readFile(path.join(this.opts.appliedDir, "version.json"), "utf8"),
+      ) as { version?: string; appliedAt?: number };
+      if (typeof legacy.version !== "string" || !legacy.version) return undefined;
+      const migrated: PersistedState = {
+        version: legacy.version,
+        appliedAt: Number(legacy.appliedAt) || Date.now(),
+      };
+      await this.writeState(migrated);
+      await this.dropLegacyVersionFile();
+      return migrated;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async writeState(state: PersistedState | undefined): Promise<void> {
+    await mkdir(this.opts.appliedDir, { recursive: true });
+    if (!state) {
+      await rm(this.stateFile, { force: true });
+      return;
+    }
+    await writeFile(this.stateFile, JSON.stringify(state, null, 2), "utf8");
+  }
+
+  /** 旧版本遗留的 version.json：迁移后删掉，避免两条读路径长期并存。 */
+  private async dropLegacyVersionFile(): Promise<void> {
+    await rm(path.join(this.opts.appliedDir, "version.json"), { force: true });
+  }
+
+  private async hasUsableRenderer(root: string): Promise<boolean> {
+    for (const rel of ["debug/index.html", "debug/debug.js", "pet/index.html", "pet/pet.js"]) {
+      if (!existsSync(path.join(root, rel))) return false;
+    }
+    return true;
+  }
+
+  private async discardApplied(reason: string): Promise<void> {
+    const dir = path.join(this.brokenRoot, String(Date.now()), "applied");
+    try {
+      await mkdir(path.dirname(dir), { recursive: true });
+      await moveDir(this.appliedRoot, dir);
+    } catch {
+      /* 挪不动就算了，下面照样按"没有更新"处理 */
+    }
+    this.persisted = undefined;
+    await this.writeState(undefined);
+    await this.dropLegacyVersionFile();
+    this.state = {
+      ...this.state,
+      phase: "idle",
+      version: APP_VERSION,
+      current: APP_VERSION,
+      previous: undefined,
+      appliedAt: undefined,
+      error: reason,
+    };
+  }
+
+  private async pruneBroken(): Promise<void> {
+    try {
+      const names = (await readdir(this.brokenRoot, { withFileTypes: true }))
+        .filter((d) => d.isDirectory())
+        .map((d) => d.name)
+        .sort();
+      for (const n of names.slice(0, Math.max(0, names.length - KEEP_BROKEN))) {
+        await rm(path.join(this.brokenRoot, n), { recursive: true, force: true });
+      }
+    } catch {
+      /* 没有 broken/ 就是最好的情况 */
+    }
+  }
+
+  private async writeRenderer(plan: PackPlan, staging: string): Promise<void> {
+    const dest = path.join(staging, "renderer");
+    for (const [rel, bytes] of Object.entries(plan.renderer)) {
+      const out = path.join(dest, rel);
+      if (outside(dest, out)) continue;
+      await mkdir(path.dirname(out), { recursive: true });
+      await writeFile(out, bytes);
+    }
+  }
+
+  private async installCharacters(plan: PackPlan): Promise<void> {
+    const root = this.opts.charactersRoot;
+    if (!root || plan.characters.length === 0) return;
+    await mkdir(root, { recursive: true });
+    for (const c of plan.characters) {
+      // 确定性 id：同一个角色更新两次是覆盖，不是越攒越多
+      const id = `hot_${sanitizeId(c.name)}`;
+      await installEntries(c.files, root, id);
+    }
+  }
+
+  private async swapRenderer(staging: string): Promise<void> {
+    // previous 先落好再动 applied：进程在这一刻被杀，两份都还在
+    await rm(this.previousRoot, { recursive: true, force: true });
+    if (existsSync(this.appliedRoot)) await copyDir(this.appliedRoot, this.previousRoot);
+    await rm(this.appliedRoot, { recursive: true, force: true });
+    await rename(path.join(staging, "renderer"), this.appliedRoot);
+    await rm(staging, { recursive: true, force: true });
+  }
+
+  private async installMain(plan: PackPlan): Promise<void> {
+    const dist = this.opts.devDistRoot;
+    if (!dist) return;
+    for (const [bucket, files] of [
+      ["main", plan.main],
+      ["preload", plan.preload],
+    ] as const) {
+      for (const [rel, bytes] of Object.entries(files)) {
+        const out = path.join(dist, bucket, rel);
+        if (outside(path.join(dist, bucket), out)) continue;
+        await mkdir(path.dirname(out), { recursive: true });
+        await writeFile(out, bytes);
+      }
+    }
+  }
+
+  /** 解压 + 上限检查。超限一律整包拒绝，不做"截断"。 */
+  private readZip(bytes: Uint8Array): Record<string, Uint8Array> {
+    let files: Record<string, Uint8Array>;
+    try {
+      files = unzipSync(bytes);
+    } catch {
+      throw new Error("不是有效的 zip 文件");
+    }
+
+    const entries = Object.entries(files).filter(([n]) => !n.endsWith("/"));
+    if (entries.length > MAX_ENTRIES) {
+      throw new Error(`包内条目过多（${entries.length} > ${MAX_ENTRIES}）`);
+    }
+
+    let total = 0;
+    for (const [name, data] of entries) {
+      if (data.byteLength > MAX_FILE_BYTES) throw new Error(`单个文件过大：${name}`);
+      total += data.byteLength;
+    }
+    if (total > MAX_TOTAL_BYTES) throw new Error("包解压后过大（> 200MB）");
+    if (
+      total > 20 * 1024 * 1024 &&
+      bytes.byteLength > 0 &&
+      total / bytes.byteLength > MAX_RATIO
+    ) {
+      throw new Error("压缩比异常，疑似 zip 炸弹");
+    }
+
+    return files;
+  }
+}
+
+// ── 纯函数（单测直接打） ─────────────────────────────────
+
+/** 把解压结果归类。不碰磁盘，所以可以直接喂一个 Record 进去测。 */
+export function planPack(files: Record<string, Uint8Array>): PackPlan {
+  const renderer: Record<string, Uint8Array> = {};
+  const characters = new Map<string, Record<string, Uint8Array>>();
+  const main: Record<string, Uint8Array> = {};
+  const preload: Record<string, Uint8Array> = {};
+  let ignored = 0;
+  const seen = new Set<string>();
+
+  for (const [rawName, bytes] of Object.entries(files)) {
+    if (rawName.endsWith("/")) continue;
+    const safe = safeEntry(rawName);
+    if (!safe) {
+      ignored += 1;
+      continue;
+    }
+    // 大小写冲突（Windows）：同一路径只留第一条
+    const folded = safe.toLowerCase();
+    if (seen.has(folded)) {
+      ignored += 1;
+      continue;
+    }
+    seen.add(folded);
+
+    if (safe.startsWith("renderer/")) {
+      const rel = safe.slice("renderer/".length);
+      if (!ALLOWED_EXT.test(rel)) {
+        ignored += 1;
+        continue;
+      }
+      renderer[rel] = bytes;
+    } else if (safe.startsWith("characters/")) {
+      const rest = safe.slice("characters/".length);
+      const slash = rest.indexOf("/");
+      if (slash <= 0) {
+        ignored += 1;
+        continue;
+      }
+      const name = rest.slice(0, slash);
+      const rel = rest.slice(slash + 1);
+      if (!ALLOWED_EXT.test(rel)) {
+        ignored += 1;
+        continue;
+      }
+      const bucket = characters.get(name) ?? {};
+      bucket[rel] = bytes;
+      characters.set(name, bucket);
+    } else if (safe.startsWith("main/")) {
+      const rel = safe.slice("main/".length);
+      if (!ALLOWED_EXT.test(rel)) {
+        ignored += 1;
+        continue;
+      }
+      main[rel] = bytes;
+    } else if (safe.startsWith("preload/")) {
+      const rel = safe.slice("preload/".length);
+      if (!ALLOWED_EXT.test(rel)) {
+        ignored += 1;
+        continue;
+      }
+      preload[rel] = bytes;
+    } else {
+      ignored += 1;
+    }
+  }
+
+  const hasRequired = REQUIRED.every((r) => renderer[r.slice("renderer/".length)] !== undefined);
+
+  return {
+    renderer,
+    characters: [...characters.entries()].map(([name, list]) => ({ name, files: list })),
+    main,
+    preload,
+    changes: {
+      renderer: Object.keys(renderer).length,
+      characters: characters.size,
+      main: Object.keys(main).length,
+      preload: Object.keys(preload).length,
+    },
+    hasRequired,
+    ignored,
+  };
 }
 
 /** 版本比较：按数字段比，`0.10.0` 要比 `0.9.0` 大（字符串比会错）。 */
@@ -234,13 +756,55 @@ export function compareVersion(a: string, b: string): number {
   return 0;
 }
 
-function safeEntry(name: string): string | undefined {
+/** 统一分隔符，拒绝绝对路径与上跳。 */
+export function safeEntry(name: string): string | undefined {
   const normalized = name.replace(/\\/g, "/");
-  if (normalized.startsWith("/")) return undefined;
+  if (normalized.startsWith("/") || /^[a-zA-Z]:/.test(normalized)) return undefined;
   for (const p of normalized.split("/")) {
-    if (p === ".." || /^[a-zA-Z]:$/.test(p)) return undefined;
+    if (p === "..") return undefined;
   }
   return normalized;
+}
+
+export function sha256(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+function notesOf(m: Manifest): string[] {
+  return Array.isArray(m.notes) ? m.notes.map((n) => String(n).slice(0, 120)).slice(0, 8) : [];
+}
+
+function isPrevious(v: unknown): v is { version: string; appliedAt: number } {
+  return (
+    typeof v === "object" &&
+    v !== null &&
+    typeof (v as { version?: unknown }).version === "string" &&
+    typeof (v as { appliedAt?: unknown }).appliedAt === "number"
+  );
+}
+
+function sanitizeId(name: string): string {
+  return name.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40) || "pack";
+}
+
+function outside(root: string, target: string): boolean {
+  const rel = path.relative(root, target);
+  return rel.startsWith("..") || path.isAbsolute(rel);
+}
+
+function message(e: unknown): string {
+  return String(e instanceof Error ? e.message : e);
+}
+
+async function moveDir(from: string, to: string): Promise<void> {
+  await mkdir(path.dirname(to), { recursive: true });
+  try {
+    await rename(from, to);
+  } catch {
+    // 跨盘（理论上不会）或目标已存在：退回拷贝
+    await copyDir(from, to);
+    await rm(from, { recursive: true, force: true });
+  }
 }
 
 async function copyDir(from: string, to: string): Promise<void> {

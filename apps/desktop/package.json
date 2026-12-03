@@ -2,7 +2,8 @@
   "name": "@desktop-pet/desktop",
   "version": "0.1.0",
   "private": true,
-"description": "Electron 外壳：透明角色窗、媒体协议、光标穿透、状态宿主",
+  "license": "Apache-2.0",
+  "description": "Electron 外壳：透明角色窗、媒体协议、光标穿透、状态宿主",
   "main": "dist/main/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.json && node scripts/build-renderer.mjs",
@@ -12,6 +13,9 @@
     "typecheck:renderer": "tsc -p tsconfig.renderer.json --noEmit",
     "test": "npm run build && node --test test/*.test.mjs",
     "smoke": "npm run build && node scripts/smoke.mjs",
+    "smoke:update": "npm run build && node scripts/smoke-update.mjs",
+    "audit:ui": "npm run build && node scripts/audit-ui.mjs",
+    "update:pack": "npm run build && node scripts/build-update.mjs",
     "dist:win": "npm run build && electron-builder --win --x64",
     "dist:mac": "npm run build && electron-builder --mac"
   },

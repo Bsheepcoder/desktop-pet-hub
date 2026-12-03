@@ -231,14 +231,17 @@ const REASON_TEXT: Record<string, string> = {
 
 /** 没有更新服务时的空状态（单测、早启阶段用）。 */
 const NO_UPDATE: UpdateState = {
-  available: false,
+  phase: "idle",
   version: "0.0.0",
   current: "0.0.0",
   releasedAt: undefined,
   notes: [],
   requiresRestart: false,
-  applied: false,
+  changes: { renderer: 0, characters: 0, main: 0, preload: 0 },
+  previous: undefined,
+  appliedAt: undefined,
   error: undefined,
+  inboxDir: "",
 };
 
 /**

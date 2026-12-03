@@ -249,4 +249,7 @@ function wireInteractions(): void {
   });
 }
 
-void boot();
+void boot().then(() => {
+  // 主进程用它判断"更新后的页面真的跑起来了"；脚本抛错时这个标记不会出现，靠它触发回滚。
+  (window as unknown as { __PET_BOOTED__: boolean }).__PET_BOOTED__ = true;
+});

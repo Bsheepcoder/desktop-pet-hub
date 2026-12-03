@@ -105,11 +105,47 @@ export class DevPanel {
   }
 
   /** 热更新后重新加载渲染层（不重建窗口，位置与尺寸不变）。 */
-  reload(htmlPath?: string): void {
+  reload(htmlPath?: string): Promise<void> {
     if (htmlPath) this.htmlPath = htmlPath;
-    if (!this.win || this.win.isDestroyed()) return;
+    if (!this.win || this.win.isDestroyed()) return Promise.resolve();
     this.shown = false;
-    void this.win.loadFile(this.htmlPath);
+    return this.win.loadFile(this.htmlPath).then(() => undefined);
+  }
+
+  /**
+   * 等渲染层自己报告启动完成。
+   *
+   * 不用 `did-fail-load`：语法错、运行时异常、缺资源导致的黑屏都不会触发它。
+   */
+  async waitBooted(expr: string, timeoutMs = 2500): Promise<boolean> {
+    if (!this.win || this.win.isDestroyed()) return true;
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        if (await this.win.webContents.executeJavaScript(expr)) return true;
+      } catch {
+        /* 页面还在导航，下一轮再试 */
+      }
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    return false;
+  }
+
+  /** 冒烟/诊断用：在页面里求一个表达式，原样返回结果（可以取 DOM 尺寸）。 */
+  async evaluate(expr: string): Promise<unknown> {
+    if (!this.win || this.win.isDestroyed()) return undefined;
+    try {
+      return await this.win.webContents.executeJavaScript(expr);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** 冒烟用：截当前面板（热更新后能直接看到横幅处于哪个阶段）。 */
+  async capturePng(): Promise<Buffer | undefined> {
+    if (!this.win || this.win.isDestroyed()) return undefined;
+    const shot = await this.win.webContents.capturePage();
+    return shot.toPNG();
   }
 
   close(): void {

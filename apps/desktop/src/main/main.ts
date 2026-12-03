@@ -5,7 +5,8 @@
  * 具体逻辑都在 pet-window.ts / state-host.ts / character-store.ts 里。
  */
 
-import { app, BrowserWindow, ipcMain, Menu } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, shell } from "electron";
+import { mkdirSync } from "node:fs";
 import path from "node:path";
 
 import { UNIFIED_STATES, type UnifiedState } from "@desktop-pet/core";
@@ -30,12 +31,24 @@ import {
 } from "./media-protocol";
 import { StateHost } from "./state-host";
 import { APP_VERSION, UpdateService } from "./update";
-import type { CharacterSummary, DebugStatus, PanelView } from "../shared/ipc";
+import type { ApplyResult, CharacterSummary, DebugStatus, PanelView } from "../shared/ipc";
+
+/**
+ * 测试/冒烟用的数据目录覆盖。必须在任何 `app.getPath("userData")` 之前设置——
+ * 模块顶层的 `defaultCharacterRoot()` 就是第一个调用点。
+ */
+if (process.env.PET_USER_DATA) {
+  const dir = path.resolve(process.env.PET_USER_DATA);
+  mkdirSync(dir, { recursive: true });
+  app.setPath("userData", dir);
+}
 
 // 编译目标是 CommonJS，`__dirname` 直接可用
 const here = __dirname;
 const appRoot = path.join(here, "..", "..");
 const preloadDir = path.join(here, "..", "preload");
+/** dist 根：开发态允许更新包覆盖主进程产物。 */
+const distRoot = path.join(here, "..");
 
 const charactersRoot = defaultCharacterRoot();
 allowMediaRoot(charactersRoot);
@@ -73,7 +86,9 @@ function boot(): void {
   const updates = new UpdateService({
     inboxDir: path.join(userData, "updates"),
     appliedDir: path.join(userData, "update"),
-    versionFile: path.join(userData, "update", "version.json"),
+    packaged: app.isPackaged,
+    charactersRoot,
+    devDistRoot: distRoot,
   });
 
   const host = new StateHost(
@@ -161,11 +176,77 @@ function boot(): void {
       ? panel.build()
       : { ...host.status(), view: "panel" as PanelView, characters: await listCharacters() };
 
+  /**
+   * 桌宠页重新加载之后，这三样必须重新灌一遍。
+   * 成功路径与回滚路径共用它——分开写一定会有一边漏参数。
+   */
+  const reapplyPetState = (p: PetWindow): void => {
+    p.send({ type: "set-scale", maxEdge: settings.edge() });
+    const saved = settings.all().position;
+    if (saved) p.moveTo(saved);
+    const view = host.getView();
+    if (view) p.send({ type: "set-character", character: view });
+  };
+
+  /** 载入一份渲染层到两个窗口，并等哨兵报告“页面真的跑起来了”。 */
+  const loadRenderer = async (root: string): Promise<boolean> => {
+    await panel?.reload(path.join(root, "debug", "index.html"));
+
+    const panelOk = panel ? await panel.waitBooted("window.__PANEL_BOOTED__ === true") : true;
+    if (!panelOk) return false;
+
+    if (pet) {
+      await pet.load(path.join(root, "pet", "index.html"));
+      const petOk = await pet.waitBooted("window.__PET_BOOTED__ === true");
+      if (!petOk) return false;
+      reapplyPetState(pet);
+    }
+    return true;
+  };
+
+  /**
+   * 应用更新。这是“不关程序”的实现点：
+   *  - 只换渲染层 → 两个窗口 loadFile 一次，进程不动；
+   *  - 动了主进程 → 打包态只能换安装包，开发态 relaunch；
+   *  - 新渲染层没通过启动检查 → 回滚，并如实报失败。
+   */
+  const applyUpdateFlow = async (): Promise<ApplyResult> => {
+    const r = await updates.apply();
+    if (!r.ok) {
+      await panel?.pushStatus();
+      return r;
+    }
+
+    if (r.phase === "needs-restart") {
+      await settings.flush();
+      app.relaunch();
+      app.exit(0);
+      return { ...r, restarted: true, message: `${r.message}，正在重启` };
+    }
+
+    const root = await updates.rendererRoot(path.join(appRoot, "src", "renderer"));
+    const healthy = await loadRenderer(root);
+
+    if (!healthy) {
+      const back = await updates.rollback("新渲染层未通过启动检查");
+      await loadRenderer(back ?? path.join(appRoot, "src", "renderer"));
+      panel?.invalidateCharacters();
+      await panel?.pushStatus();
+      return { ok: false, phase: "error", message: "更新未通过启动检查，已回滚", restarted: false };
+    }
+
+    // 角色可能被换过，清单缓存必须作废
+    panel?.invalidateCharacters();
+    await panel?.pushStatus();
+    return { ...r, restarted: false };
+  };
+
   app.whenReady().then(async () => {
     handleMediaProtocol();
     installAppMenu();
 
     await settings.load();
+    await updates.init();
     await updates.check();
 
     pet = new PetWindow(path.join(preloadDir, "pet.js"));
@@ -198,6 +279,13 @@ function boot(): void {
     const saved = settings.all().position;
     if (saved) pet.moveTo(saved);
 
+    // 投递箱里有新东西就推面板：放进去自己出现，用户不用点刷新
+    const stopWatch = updates.watch(() => {
+      panel?.invalidateCharacters();
+      void panel?.pushStatus();
+    });
+    app.on("will-quit", stopWatch);
+
     host.start();
 
     // 真的没有角色才开面板引导导入（内置角色在，就不弹）
@@ -220,6 +308,21 @@ function boot(): void {
     // ── 冒烟模式：只用于 CI/本地验证，正常启动不会进这里 ──
     if (process.env.PET_SMOKE_OUT) {
       await runSmoke(host, pet, panel);
+    }
+
+    // ── UI 审计：逐视图测量尺寸/溢出/对比度，产出 report.json + 截图 ──
+    if (process.env.PET_UI_AUDIT) {
+      await runUiAudit({ outDir: process.env.PET_UI_AUDIT, panel });
+    }
+
+    // ── 更新冒烟：真窗口 + 真包，证明热更与回滚都能用 ──
+    if (process.env.PET_UPDATE_SMOKE) {
+      await runUpdateSmoke({
+        outDir: process.env.PET_UPDATE_SMOKE,
+        updates,
+        panel,
+        apply: applyUpdateFlow,
+      });
     }
   });
 
@@ -300,33 +403,10 @@ function boot(): void {
    *  - 只换渲染层 → 两个窗口 loadFile 一次，进程不动；
    *  - 动了主进程 → app.relaunch()，如实重启。
    */
-  ipcMain.handle("update:apply", async () => {
-    const r = await updates.apply();
-    if (!r.ok) {
-      await panel?.pushStatus();
-      return { ok: false, message: r.message, restarted: false };
-    }
+  ipcMain.handle("update:apply", () => applyUpdateFlow());
 
-    if (r.requiresRestart) {
-      await settings.flush();
-      app.relaunch();
-      app.exit(0);
-      return { ok: true, message: r.message, restarted: true };
-    }
-
-    // 热路径：重新解析渲染层根，把两个窗口都刷一遍，再通知面板
-    const root = await updates.rendererRoot(path.join(appRoot, "src", "renderer"));
-    panel?.reload(path.join(root, "debug", "index.html"));
-    if (pet) {
-      await pet.load(path.join(root, "pet", "index.html"));
-      pet.send({ type: "set-scale", maxEdge: settings.edge() });
-      const savedPos = settings.all().position;
-      if (savedPos) pet.moveTo(savedPos);
-      const again = host.getView();
-      if (again) pet.send({ type: "set-character", character: again });
-    }
-    await panel?.pushStatus();
-    return { ok: true, message: r.message, restarted: false };
+  ipcMain.on("update:open-folder", () => {
+    void shell.openPath(updates.get().inboxDir);
   });
 
   ipcMain.on("panel:close", () => panel?.close());
@@ -398,6 +478,115 @@ function installAppMenu(): void {
       { role: "windowMenu" },
     ]),
   );
+}
+
+/**
+ * UI 审计：把五个视图逐个打开，注入 scripts/ui-probe.js 测量，并存一张截图。
+ *
+ * 为什么不是"看一眼"：尺寸、溢出、字号、点击目标、对比度都能算出来。
+ * 算出来的东西可以复测，肉眼不能。
+ */
+async function runUiAudit(opts: { outDir: string; panel: DevPanel | undefined }): Promise<void> {
+  const { mkdir, readFile, writeFile } = await import("node:fs/promises");
+  await mkdir(opts.outDir, { recursive: true });
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  const panel = opts.panel;
+  if (!panel) {
+    await writeFile(path.join(opts.outDir, "report.json"), JSON.stringify({ error: "面板未就绪" }, null, 2), "utf8");
+    app.exit(1);
+    return;
+  }
+
+  const probe = await readFile(path.join(appRoot, "scripts", "ui-probe.js"), "utf8");
+  const views: PanelView[] = ["panel", "library", "plugins", "settings", "debug"];
+  const report: Record<string, unknown>[] = [];
+
+  panel.open("panel");
+  await wait(1000);
+
+  for (const view of views) {
+    panel.setView(view);
+    await wait(650);
+    const data = await panel.evaluate(`(() => {
+${probe}
+})()`);
+    const png = await panel.capturePng();
+    if (png) await writeFile(path.join(opts.outDir, `${view}.png`), png);
+    report.push({ view, data });
+  }
+
+  await writeFile(path.join(opts.outDir, "report.json"), JSON.stringify(report, null, 2), "utf8");
+  console.log(`[ui-audit] ${report.length} 个视图 → ${opts.outDir}`);
+  await wait(150);
+  app.exit(0);
+}
+
+/**
+ * 更新冒烟：检查 → 应用 → 健康检查 / 回滚，然后把结果写成报告。
+ *
+ * 为什么必须跑真窗口：回滚能不能兜住坏渲染层，只有"真的把页面加载进去
+ * 并等哨兵"才能回答。单测只能证明文件换对了。
+ */
+async function runUpdateSmoke(opts: {
+  outDir: string;
+  updates: UpdateService;
+  panel: DevPanel | undefined;
+  apply: () => Promise<ApplyResult>;
+}): Promise<void> {
+  const { mkdir, writeFile } = await import("node:fs/promises");
+  await mkdir(opts.outDir, { recursive: true });
+
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  // 面板要真开着，截图上才能看到横幅
+  opts.panel?.open("panel");
+  await wait(900);
+
+  const checked = await opts.updates.check();
+  const result = await opts.apply();
+  await wait(600);
+
+  const png = await opts.panel?.capturePng();
+  if (png) await writeFile(`${opts.outDir}/panel.png`, png);
+
+  // 设置页新加了一行"更新目录"：必须确认它没有把卡片顶出去、页脚还在
+  opts.panel?.setView("settings");
+  await wait(500);
+  const settingsPng = await opts.panel?.capturePng();
+  if (settingsPng) await writeFile(`${opts.outDir}/settings.png`, settingsPng);
+
+  // OCR 认不出小字，所以直接问 DOM：那一行到底有没有被排版进来、有没有被裁掉
+  const probe = await opts.panel?.evaluate(
+    `(() => {
+      const d = document.getElementById("s-update-dir");
+      const b = d.getBoundingClientRect();
+      return {
+        width: Math.round(b.width),
+        bottom: Math.round(b.bottom),
+        text: d.textContent || "",
+        openButton: !!document.getElementById("s-update-open"),
+      };
+    })()`,
+  );
+
+  const report = {
+    checked: {
+      phase: checked.phase,
+      version: checked.version,
+      current: checked.current,
+      changes: checked.changes,
+      error: checked.error,
+    },
+    apply: result,
+    final: opts.updates.get(),
+    settingsRow: probe,
+  };
+  await writeFile(`${opts.outDir}/report.json`, JSON.stringify(report, null, 2), "utf8");
+  console.log("[smoke:update] " + JSON.stringify(report));
+
+  await wait(200);
+  app.exit(0);
 }
 
 /**

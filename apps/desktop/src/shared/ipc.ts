@@ -103,22 +103,62 @@ export interface CharacterRef {
  * 本地热更新。
  *
  * 设计成"能热的部分就热"：
- *  - 只换渲染层（面板 + 桌宠页）与角色资源 → `requiresRestart: false`，窗口 reload 就行；
- *  - 改了主进程 → `requiresRestart: true`，按按钮会 `app.relaunch()`。
+ *  - 只换渲染层（面板 + 桌宠页）与角色资源 → 窗口 reload 就行，进程不退出；
+ *  - 改了主进程 → 打包态只能换安装包（`needs-install`），开发态重启一次。
  * 不假装主进程能热替换，那是 Electron 做不到的事。
+ *
+ * 一个显式的阶段，代替原来的 available/applied 两个布尔：
+ * 面板要能区分"正在写""已生效""需换安装包""失败已回滚"，布尔组合表达不了。
  */
+export type UpdatePhase =
+  /** 没有可用的包。 */
+  | "idle"
+  /** 有更新，等用户点。 */
+  | "available"
+  /** 正在解压/替换。 */
+  | "applying"
+  /** 已热更生效。 */
+  | "applied"
+  /** 开发态：改了主进程，重启一次。 */
+  | "needs-restart"
+  /** 打包态：改了主进程，必须换新的安装包。 */
+  | "needs-install"
+  /** 失败；若发生过回滚，current 已是回滚后的版本。 */
+  | "error";
+
+/** 更新包里换了什么。面板用它解释"为什么不用重启"。 */
+export interface UpdateChanges {
+  renderer: number;
+  characters: number;
+  main: number;
+  preload: number;
+}
+
 export interface UpdateState {
-  available: boolean;
-  /** 本次可更新的版本；没有可用更新时等于 current。 */
+  phase: UpdatePhase;
+  /** 包里的版本；没有可用包时等于 current。 */
   version: string;
   /** 当前实际生效的版本（可能是上次热更新上去的）。 */
   current: string;
   releasedAt: string | undefined;
   notes: string[];
+  /** 按包内容判定的结果，不是 update.json 的自述。 */
   requiresRestart: boolean;
-  /** 已经热更新完成，横幅改成"已是最新"。 */
-  applied: boolean;
+  changes: UpdateChanges;
+  /** 回滚目标（上一版），没有就 undefined。 */
+  previous: { version: string; appliedAt: number } | undefined;
+  appliedAt: number | undefined;
   error: string | undefined;
+  /** 投递目录。面板要显示它、要能一键打开——这是本地通道的说明书。 */
+  inboxDir: string;
+}
+
+/** 应用一次更新的结果。`restarted` 为真时进程正在退出，调用方不要再碰 DOM。 */
+export interface ApplyResult {
+  ok: boolean;
+  phase: UpdatePhase;
+  message: string;
+  restarted: boolean;
 }
 
 /** 状态宿主吐出来的那部分（面板负责再补 view 与 characters）。 */
@@ -158,7 +198,9 @@ export interface DebugBridge {
   /** 重新扫一次更新目录。 */
   checkUpdate(): Promise<DebugStatus>;
   /** 应用已发现的更新；返回是否需要重启。 */
-  applyUpdate(): Promise<{ ok: boolean; message: string; restarted: boolean }>;
+  applyUpdate(): Promise<ApplyResult>;
+  /** 打开投递目录，让用户知道包该放哪儿。 */
+  openUpdateFolder(): void;
   closePanel(): void;
   quit(): void;
 }
