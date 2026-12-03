@@ -1,4 +1,8 @@
 node_modules/
+
+# 本机环境选择（镜像源），仓库只提供 npmrc.example
+.npmrc
+
 dist/
 out/
 release/

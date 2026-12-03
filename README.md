@@ -23,7 +23,7 @@
 ## 快速开始
 
 ```bash
-npm install
+npm install          # 中国大陆网络慢的话：cp npmrc.example .npmrc
 npm run dev          # 构建并启动
 npm test             # 53 项：core 状态机 13 + 导入链路 18 + 设置 6 + 热更新 16
 npm run typecheck
@@ -157,6 +157,35 @@ apps/desktop/
 - 状态级最小驻留 400ms，终态 3000ms 后自动回 `idle`
 - `waiting` 不衰减（它是唯一要人立刻行动的态）
 - 90 秒无心跳 → `idle`，5 分钟 → `offline`
+
+---
+
+## 参与开发
+
+```bash
+npm run typecheck && npm test    # 合并前必须全绿
+```
+
+提交用 `git commit -s` 签署 DCO（不签 CLA），素材必须自带许可声明。
+细节见 [CONTRIBUTING.md](CONTRIBUTING.md)。CI 在 macOS 与 Windows 两端跑类型检查与单测，
+面板 UI 审计的结果会作为 artifact 附在每次构建上。
+
+---
+
+## 许可
+
+
+**代码与素材不是同一个许可**，用之前先看清楚：
+
+| 范围 | 许可 | 能不能商用 |
+|---|---|---|
+| 源代码（`packages/`、`apps/`、`scripts/`） | [Apache-2.0](LICENSE) | ✅ 可以 |
+| 文档（`docs/`、`README.md`） | CC BY 4.0 | ✅ 可以（须署名） |
+| 内置角色「大肥鱼」（`resources/characters/dafiyu/`） | [CC BY-NC 4.0](apps/desktop/resources/characters/dafiyu/LICENSE-ZH.txt) | ❌ **不可以** |
+| 字体（`src/renderer/debug/fonts/`） | 原厂许可，随应用打包使用 | 见 [LICENSE-ASSETS.md](LICENSE-ASSETS.md) |
+
+也就是说：**你可以 fork 本项目做商业发行，但必须移除或替换内置角色**——它是非商业授权的素材。
+完整的范围说明见 [LICENSE-ASSETS.md](LICENSE-ASSETS.md)。
 
 ---
 
