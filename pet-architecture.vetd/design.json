@@ -1,0 +1,58 @@
+{
+	"version": 1,
+	"type": "vetta-design",
+	"canvas": {
+		"x": -2066.62890625,
+		"y": 269.3828125,
+		"zoom": 1
+	},
+	"frames": [
+		{
+			"id": "index",
+			"file": "frames/index.tsx",
+			"x": -47,
+			"y": 53,
+			"width": 1600,
+			"height": 1100,
+			"title": "宠坞 · 四层架构",
+			"meta": {
+				"width": 1600,
+				"height": 1100,
+				"title": "宠坞 · 四层架构"
+			}
+		},
+		{
+			"id": "scenes",
+			"file": "frames/scenes.tsx",
+			"x": 3360,
+			"y": 0,
+			"width": 1600,
+			"height": 820,
+			"title": "场景动作 · 当前角色",
+			"meta": {
+				"width": 1600,
+				"height": 820,
+				"title": "场景动作 · 当前角色"
+			}
+		},
+		{
+			"id": "trace",
+			"file": "frames/trace.tsx",
+			"x": 1680,
+			"y": 0,
+			"width": 1600,
+			"height": 500,
+			"title": "宠坞 · 状态穿层轨迹",
+			"meta": {
+				"width": 1600,
+				"height": 500,
+				"title": "宠坞 · 状态穿层轨迹"
+			}
+		}
+	],
+	"defaultFrameSize": {
+		"width": 1600,
+		"height": 1100
+	},
+	"interactionMode": "desktop"
+}

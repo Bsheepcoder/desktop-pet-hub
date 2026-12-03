@@ -1,0 +1,13 @@
+{
+	"name": "pet-architecture",
+	"private": true,
+	"type": "module",
+	"dependencies": {
+		"@fontsource-variable/jetbrains-mono": "^5.3.0",
+		"@fontsource-variable/stack-sans-headline": "^5.3.0",
+		"@fontsource-variable/stack-sans-text": "^5.3.0",
+		"react": "19.1.1",
+		"react-dom": "19.1.1",
+		"react-router": "^7.9.1"
+	}
+}

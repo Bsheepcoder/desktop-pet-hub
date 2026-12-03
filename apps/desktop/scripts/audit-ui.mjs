@@ -2,7 +2,7 @@
  * 面板 UI 审计：起一个隔离实例，逐视图测量并存截图。
  *
  *   npm run audit:ui
- *   → apps/desktop/.ui-audit/{panel,library,plugins,settings,debug}.png + report.json
+ *   → apps/desktop/.ui-audit/{panel,library,plugins,scenes,settings,debug}.png + report.json
  *
  * 测的是可验证项：溢出、字号、点击目标、对比度、截断、常驻元素。
  * 用它做回归——改完样式先跑这个，再看截图。

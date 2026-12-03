@@ -29,7 +29,7 @@
 	--panel: #1b1a17;
 	--fg: #f4f1ea;
 	--muted: #a39b8d;
-	--quiet: #857e70;
+	--quiet: #918a7c;
 	--primary: #46c39a;
 	--on-primary: #08130f;
 	--line: #2a2823;
@@ -97,13 +97,13 @@ body {
 
 .win-close {
 	position: absolute;
-	top: 6px;
-	right: 8px;
+	top: 5px;
+	right: 7px;
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	width: 22px;
-	height: 22px;
+	width: 24px;
+	height: 24px;
 	border-radius: 6px;
 	color: var(--tick);
 	-webkit-app-region: no-drag;
@@ -387,8 +387,9 @@ button {
 
 .view {
 	display: flex;
+	flex: 1;
+	min-height: 0;
 	flex-direction: column;
-	height: 100%;
 	min-width: 0;
 }
 
@@ -521,7 +522,7 @@ button {
 	display: flex;
 	align-items: center;
 	flex: 1;
-	height: 18px;
+	height: 24px;
 }
 
 /* 默认位置（50 = 本来的大小）的刻痕：一道短线，不写"100%" */
@@ -542,7 +543,7 @@ button {
 	-webkit-appearance: none;
 	appearance: none;
 	width: 100%;
-	height: 18px;
+	height: 24px;
 	background: transparent;
 	cursor: pointer;
 }
@@ -583,9 +584,9 @@ button {
 	align-items: center;
 	flex: none;
 	width: 32px;
-	height: 18px;
+	height: 24px;
 	padding: 0 3px;
-	border-radius: 9px;
+	border-radius: 12px;
 	background: var(--line);
 }
 
@@ -702,6 +703,9 @@ button {
 	display: flex;
 	align-items: center;
 	gap: 6px;
+	min-height: 24px;
+	padding: 3px 6px;
+	margin: -3px -6px;
 	font-size: 12px;
 	color: var(--muted);
 }
@@ -895,7 +899,7 @@ button.entry:hover {
 	align-items: center;
 	justify-content: space-between;
 	margin-top: auto;
-	padding-top: 20px;
+	padding-top: 14px;
 }
 
 .link {
@@ -905,6 +909,13 @@ button.entry:hover {
 
 .link:hover {
 	color: var(--fg);
+}
+
+#s-quit {
+	display: inline-flex;
+	align-items: center;
+	min-height: 24px;
+	padding: 3px 4px;
 }
 
 /* ── 分段控件：滑块是同一块在动 ─────────────────────── */
@@ -1034,7 +1045,7 @@ button.entry:hover {
 	flex: none;
 	font-family: var(--mono);
 	font-size: 11px;
-	color: var(--tick);
+	color: var(--quiet);
 	font-variant-numeric: tabular-nums;
 }
 
@@ -1046,7 +1057,7 @@ button.entry:hover {
 	margin-left: auto;
 	font-family: var(--mono);
 	font-size: 11px;
-	color: var(--tick);
+	color: var(--quiet);
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -1250,33 +1261,59 @@ button.entry:hover {
 	white-space: nowrap;
 }
 
-.update-bar button {
-	flex: none;
-	/* nowrap 挡住文字换行；inline-flex + gap 挡住 svg 被挤到下一行（那会让按钮高 42px） */
+/* 唯一的下载/更新按钮在设置页。横幅只说"发生了什么"，不再抢一个动作。 */
+.update-action {
 	display: inline-flex;
 	align-items: center;
-	gap: 4px;
+	gap: 6px;
+	flex: none;
+	min-height: 28px;
+	padding: 4px 10px;
+	border-radius: 8px;
 	white-space: nowrap;
-	font: inherit;
+	font-size: 12px;
 	color: var(--muted);
-	background: none;
-	border: 0;
-	padding: 4px 8px;
-	cursor: pointer;
 }
 
-.update-bar button:hover {
+.update-action:hover {
+	background: var(--line);
 	color: var(--fg);
 }
 
-.update-bar .update-apply {
+.update-action[data-phase="available"],
+.update-action[data-phase="needs-restart"] {
 	color: var(--primary);
 	font-weight: 500;
 }
 
-.update-bar .update-apply:disabled {
+.update-action[data-phase="error"] {
+	color: #e0645a;
+}
+
+.update-action:disabled {
 	color: var(--quiet);
 	cursor: default;
+}
+
+.update-action:disabled:hover {
+	background: none;
+}
+
+.update-dot,
+.tile-dot {
+	width: 6px;
+	height: 6px;
+	flex: none;
+	border-radius: 50%;
+	background: var(--primary);
+}
+
+.tile-dot {
+	margin-left: auto;
+}
+
+.tile-dot + .tile-chevron {
+	margin-left: 6px;
 }
 
 .update-bar[data-phase="error"] .update-text {
@@ -1299,16 +1336,13 @@ button.entry:hover {
 	line-height: 1.6;
 }
 
-/* 设置页的"打开"只是文字色，按钮复位要补。
- *
- * `flex: none` 与 `white-space: nowrap` 不是可选项：`#s-update-dir` 很长时
- * `.row-label` 会把这颗按钮挤到 min-content（12px），"打开"两个字被拆成两行。 */
-.row .link {
+/* 设置行的动作按钮不能被长路径挤成两行。 */
+.row .link,
+.row .update-action {
 	flex: none;
 	white-space: nowrap;
 	background: none;
 	border: 0;
-	padding: 8px 12px;
 	cursor: pointer;
 }
 
@@ -1364,4 +1398,197 @@ button.entry:hover {
 
 .light .toast[data-kind="error"] {
 	color: #b23c31;
+}
+
+/* ── 场景动作页 ───────────────────────────────────────
+ * 一张场景卡 = 一个容器 + 0..N 段动作。空场景显示回落链，不藏。
+ * 字号守 11px 底线；层级靠留白与字重，不靠框。
+ */
+
+.tiles-4 {
+	grid-template-columns: repeat(4, 1fr);
+}
+
+.tiles-4 .tile {
+	padding: 0 10px;
+	gap: 7px;
+}
+
+/* 四列时标题必须单行：箭头省下的宽度留给中文，不能把"场景动作"折成两行 */
+.tiles-4 .tile-chevron {
+	display: none;
+}
+
+.tiles-4 .tile-label {
+	white-space: nowrap;
+}
+
+.scene-list {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	grid-auto-rows: min-content;
+	gap: 8px;
+	align-content: start;
+	min-height: 0;
+	flex: 1;
+	margin: 12px 0;
+}
+
+.scene-list::-webkit-scrollbar {
+	width: 6px;
+}
+
+.scene-list::-webkit-scrollbar-thumb {
+	background: var(--tick);
+	border-radius: 3px;
+}
+
+.scene-card {
+	padding: 9px 11px;
+	border-radius: 10px;
+	background: var(--panel);
+}
+
+.scene-custom {
+	background: transparent;
+	box-shadow: 0 0 0 1px dashed var(--tick) inset;
+}
+
+.scene-head {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+}
+
+.scene-title {
+	font-family: var(--font-display);
+	font-size: 15px;
+	font-weight: 600;
+	line-height: 1.1;
+}
+
+.scene-tag {
+	padding: 1px 5px;
+	border-radius: 4px;
+	background: color-mix(in srgb, var(--primary) 14%, transparent);
+	color: var(--primary);
+	font-size: 11px;
+	line-height: 1.3;
+}
+
+.scene-key {
+	margin-left: auto;
+	color: var(--quiet);
+	font-family: var(--mono);
+	font-size: 11px;
+}
+
+.scene-chain {
+	margin-top: 4px;
+	color: var(--muted);
+	font-family: var(--mono);
+	font-size: 11px;
+}
+
+.scene-sub {
+	margin-top: 6px;
+	color: var(--quiet);
+	font-size: 11px;
+}
+
+.scene-actions {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	margin-top: 4px;
+}
+
+.scene-action {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 4px 8px;
+	border-radius: 6px;
+	background: var(--surface);
+}
+
+.scene-action-name {
+	font-size: 12px;
+}
+
+.scene-action-meta {
+	margin-left: auto;
+	color: var(--quiet);
+	font-size: 11px;
+}
+
+.scene-live {
+	padding: 0 5px;
+	border-radius: 4px;
+	background: color-mix(in srgb, var(--primary) 14%, transparent);
+	color: var(--primary);
+	font-size: 11px;
+}
+
+.scene-empty-actions {
+	margin-top: 5px;
+	padding: 12px 8px;
+	border-radius: 6px;
+	box-shadow: 0 0 0 1px dashed var(--tick) inset;
+	color: var(--muted);
+	font-size: 11px;
+	text-align: center;
+}
+
+.scene-fallback {
+	margin-top: 4px;
+	color: var(--quiet);
+	font-family: var(--mono);
+	font-size: 11px;
+	text-align: center;
+}
+
+.scene-empty {
+	margin: 24px 8px;
+	color: var(--muted);
+	font-size: 12px;
+	line-height: 1.6;
+}
+
+.scene-slot {
+	padding: 9px 11px;
+	border-radius: 10px;
+	box-shadow: 0 0 0 1px dashed var(--tick) inset;
+	cursor: pointer;
+}
+
+.scene-slot:hover {
+	box-shadow: 0 0 0 1px dashed var(--muted) inset;
+}
+
+.scene-slot-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+}
+
+.scene-slot-label {
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--muted);
+}
+
+.scene-slot-badge {
+	padding: 1px 6px;
+	border-radius: 4px;
+	background: var(--line);
+	color: var(--muted);
+	font-size: 11px;
+}
+
+.scene-slot-note {
+	margin: 4px 0 0;
+	color: var(--quiet);
+	font-size: 11px;
+	line-height: 1.4;
 }

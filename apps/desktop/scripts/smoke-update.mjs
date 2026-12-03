@@ -116,11 +116,14 @@ async function main() {
   assert.equal(good.final.phase, "applied");
   assert.equal(good.final.current, VERSION, "生效版本应是新版本");
   assert.ok(existsSync(path.join(goodOut, "panel.png")), "应截到面板");
-  assert.ok(good.settingsRow, "设置页应能探测到更新目录那一行");
-  assert.ok(good.settingsRow.width > 0, "更新目录行应真的排版出来，而不是被折叠");
+  assert.equal(good.beforeApply?.dot, true, "有更新时按钮上要有提示点");
+  assert.match(good.beforeApply?.action ?? "", /立即更新/, "有更新时唯一按钮应变成立即更新");
+  assert.ok(good.settingsRow, "设置页应能探测到软件更新那一行");
+  assert.ok(good.settingsRow.width > 0, "软件更新行应真的排版出来，而不是被折叠");
   assert.match(good.settingsRow.text, /updates$/, "那一行要显示投递目录的真实路径");
   assert.ok(good.settingsRow.bottom <= 560, "新增一行不能把设置页撑出窗口");
-  assert.equal(good.settingsRow.openButton, true, "要有打开目录的按钮");
+  assert.match(good.settingsRow.action, /已生效|更新|目录|重试/, "唯一的更新按钮应在设置页");
+  assert.equal(good.settingsRow.dot, false, "应用完成后提示点应消失");
 
   const badUser = path.join(work, "bad", "userdata");
   const badOut = path.join(work, "bad");

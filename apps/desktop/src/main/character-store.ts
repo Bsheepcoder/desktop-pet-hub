@@ -19,8 +19,16 @@ import { mkdir, readFile, rm, writeFile, readdir } from "node:fs/promises";
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 
+import {
+  DEFAULT_GROUP_MAPPING,
+  REQUIRED_SCENES,
+  isRequiredSceneKey,
+  sceneGroupOf,
+  stateOfSceneGroup,
+} from "@desktop-pet/core";
+
 import { mediaUrl } from "./media-url";
-import type { ActionView, CharacterView } from "../shared/ipc";
+import type { ActionView, CharacterView, SceneView } from "../shared/ipc";
 
 export const PACK_FORMAT = "character-forge/1";
 export const STATE_PACK_FORMAT = "pet-pack-state/1";
@@ -37,12 +45,10 @@ export const STATE_MANIFEST = "states.json";
  *   - `feedback`（放大镜 / 跳跳举手）→ `alert`，接到 `waiting` 上（优先级 7，最该被看见）。
  * 这张表是数据：换词表只改这里，不动代码。
  */
-export const STATE_GROUP_MAP: Readonly<Record<string, string>> = {
-  idle: "idle",
-  working: "work",
-  resting: "rest",
-  feedback: "alert",
-};
+/** 兼容旧调用方：从 core 的唯一真相推导，不再本地维护一份。 */
+export const STATE_GROUP_MAP: Readonly<Record<string, string>> = Object.fromEntries(
+  REQUIRED_SCENES.map((s) => [s.key, s.group]),
+);
 
 interface ManifestAction {
   name?: string;
@@ -99,10 +105,20 @@ interface RawAction {
   loop: boolean;
 }
 
+/** 解析出来的场景容器；动作可以被过滤掉，场景本身要保留（含空场景）。 */
+interface RawScene {
+  key: string;
+  label: string;
+  group: string;
+  required: boolean;
+}
+
 interface RawPack {
   name: string;
   description: string;
   actions: RawAction[];
+  /** 包里声明过的完整场景列表（含空场景）。 */
+  scenes: RawScene[];
 }
 
 /** 包内一个条目的真名与字节。 */
@@ -176,19 +192,40 @@ function parseForge(entry: Entry): RawPack {
     throw new PackError(`不认识的角色包格式 ${JSON.stringify(m.format)}`);
   }
   const actions: RawAction[] = [];
+  // core 组名 → 包场景 key。旧格式只有 group_name，没有场景目录，按这张反推。
+  const groupToKey = new Map(REQUIRED_SCENES.map((s) => [s.group, s.key]));
+  const sceneMap = new Map<string, RawScene>();
   for (const spec of m.actions ?? []) {
     if (!spec.file) continue;
+    const group = spec.group_name ?? "idle";
     actions.push({
       name: spec.name,
-      group: spec.group_name ?? "idle",
+      group,
       file: spec.file,
       loop: spec.loop !== false,
     });
+    if (!sceneMap.has(group)) {
+      const known = REQUIRED_SCENES.find((s) => s.group === group);
+      const key = groupToKey.get(group) ?? group;
+      sceneMap.set(group, {
+        key,
+        label: known?.label ?? key,
+        group,
+        required: Boolean(known),
+      });
+    }
+  }
+  // 旧格式没有场景目录：四个必备场景哪怕没动作也要补成空容器，页面才画得齐。
+  for (const s of REQUIRED_SCENES) {
+    if (![...sceneMap.values()].some((x) => x.group === s.group)) {
+      sceneMap.set(s.group, { key: s.key, label: s.label, group: s.group, required: true });
+    }
   }
   return {
     name: m.name?.trim() || "未命名角色",
     description: m.description ?? "",
     actions,
+    scenes: [...sceneMap.values()],
   };
 }
 
@@ -198,10 +235,18 @@ function parseStatePack(entry: Entry): RawPack {
     throw new PackError(`不认识的角色包格式 ${JSON.stringify(m.format)}`);
   }
   const actions: RawAction[] = [];
+  const scenes: RawScene[] = [];
   for (const [state, bucket] of Object.entries(m.states ?? {})) {
-    // 词表外的状态直接跳过，不猜语义——宁可少一个动作，也不把"工作"当成"待机"
-    const group = STATE_GROUP_MAP[state];
-    if (!group) continue;
+    // 词表外的键不猜语义：group 就用原 key，场景页能显示，但状态机不会选中它
+    const group = sceneGroupOf(state) ?? state;
+    const required = isRequiredSceneKey(state);
+    // 场景容器先记下来，哪怕它的 actions 是空的（内置包 working 就是这种）
+    scenes.push({
+      key: state,
+      label: bucket?.label_zh?.trim() || state,
+      group,
+      required,
+    });
     for (const a of bucket?.actions ?? []) {
       if (!a.animation) continue;
       actions.push({
@@ -212,10 +257,25 @@ function parseStatePack(entry: Entry): RawPack {
       });
     }
   }
+  // 四个必备场景缺哪个就补哪个——导入校验只警告不拒绝（推荐 A），空容器让页面画得齐。
+  for (const s of REQUIRED_SCENES) {
+    if (!scenes.some((x) => x.key === s.key)) {
+      scenes.push({ key: s.key, label: s.label, group: s.group, required: true });
+    }
+  }
+  // 基础场景排前面，顺序固定；自定义场景按包里的顺序排在后面。
+  scenes.sort((a, b) => {
+    if (a.required !== b.required) return a.required ? -1 : 1;
+    if (a.required && b.required) {
+      return REQUIRED_SCENES.findIndex((s) => s.key === a.key) - REQUIRED_SCENES.findIndex((s) => s.key === b.key);
+    }
+    return 0;
+  });
   return {
     name: m.character?.trim() || "未命名角色",
     description: m.description ?? "",
     actions,
+    scenes,
   };
 }
 
@@ -285,12 +345,28 @@ async function materialize(
     throw new PackError("角色包里没有任何可用动作");
   }
 
+  const scenes: SceneView[] = raw.scenes.map((sc) => {
+    const inScene = actions.filter((a) => a.group === sc.group);
+    // 空场景要把 core 的回落链带出去给面板显示，UI 不自己拼名字。
+    const state = stateOfSceneGroup(sc.group);
+    const chain = state ? DEFAULT_GROUP_MAPPING[state] : undefined;
+    return {
+      key: sc.key,
+      label: sc.label,
+      group: sc.group,
+      required: sc.required,
+      actions: inScene,
+      ...(inScene.length === 0 && chain ? { fallback: chain.join(" → ") } : {}),
+    };
+  });
+
   const view: CharacterView = {
     id,
     name: raw.name,
     description: raw.description,
     actions,
     groups: [...new Set(actions.map((a) => a.group))].sort(),
+    scenes,
   };
 
   const dir = mode.kind === "copy" ? mode.dest : mode.dir;
@@ -431,8 +507,17 @@ async function readIndex(
       ...a,
       url: mediaUrl(raw.actionFiles[`${a.group}\u0000${a.name}`] ?? ""),
     }));
+    // 旧版本落盘的 index.json 没有 scenes：从现有数据推一份，保证契约不断。
+    // 场景动作页会显示得简略些（没有中文名、空场景补不齐），但不报错。
+    const scenes: SceneView[] = raw.view.scenes ?? REQUIRED_SCENES.map((sc) => ({
+      key: sc.key,
+      label: sc.label,
+      group: sc.group,
+      required: true,
+      actions: actions.filter((a) => a.group === sc.group),
+    }));
     return {
-      view: { ...raw.view, actions },
+      view: { ...raw.view, actions, scenes },
       files: new Map(Object.entries(raw.actionFiles)),
       dir: path.join(charactersRoot, dir),
       portrait: findPortrait(path.join(charactersRoot, dir)),
@@ -455,13 +540,13 @@ export async function loadInstalledAt(
 
 /** 已安装的角色清单（不加载动作文件，只读 index.json 的摘要）。 */
 export async function listInstalled(charactersRoot: string): Promise<
-  { id: string; name: string; description: string; groups: string[]; actions: number }[]
+  { id: string; name: string; description: string; groups: string[]; sceneCount: number; actions: number }[]
 > {
   if (!existsSync(charactersRoot)) return [];
   const entries = await readdir(charactersRoot, { withFileTypes: true });
   const dirs = entries.filter((e) => e.isDirectory()).map((e) => e.name).sort();
 
-  const out: { id: string; name: string; description: string; groups: string[]; actions: number }[] = [];
+  const out: { id: string; name: string; description: string; groups: string[]; sceneCount: number; actions: number }[] = [];
   for (const dir of dirs) {
     const indexPath = path.join(charactersRoot, dir, "index.json");
     if (!existsSync(indexPath)) continue;
@@ -472,6 +557,7 @@ export async function listInstalled(charactersRoot: string): Promise<
         name: raw.view.name,
         description: raw.view.description,
         groups: raw.view.groups,
+        sceneCount: raw.view.scenes?.length ?? raw.view.groups.length,
         actions: raw.view.actions.length,
       });
     } catch {
@@ -499,7 +585,7 @@ export async function loadBuiltinCharacter(
 export async function listBuiltin(
   root: string,
 ): Promise<
-  { id: string; name: string; description: string; groups: string[]; actions: number; load: () => Promise<ImportedCharacter> }[]
+  { id: string; name: string; description: string; groups: string[]; sceneCount: number; actions: number; load: () => Promise<ImportedCharacter> }[]
 > {
   if (!existsSync(root)) return [];
   const entries = await readdir(root, { withFileTypes: true });
@@ -510,6 +596,7 @@ export async function listBuiltin(
     name: string;
     description: string;
     groups: string[];
+    sceneCount: number;
     actions: number;
     load: () => Promise<ImportedCharacter>;
   }[] = [];
@@ -534,6 +621,7 @@ export async function listBuiltin(
       description: raw.description,
       // 这里只能算"清单声明了多少"，不能保证每个文件都在——真值等 load 之后
       groups: [...new Set(raw.actions.map((a) => a.group))].sort(),
+      sceneCount: raw.scenes.length,
       actions: raw.actions.length,
       load: () => loadPackDir(abs, `builtin_${dir}`),
     });

@@ -229,6 +229,18 @@ test("产品包：states.json 能读，状态词表翻译成 core 认的组名",
     const resting = c.view.actions.find((a) => a.name === "打盹");
     assert.equal(resting?.group, "rest");
     assert.ok(resting?.url.includes(encodeURIComponent("b.webm")));
+
+    // 场景容器：四个必备场景都在，working 即使空也保留
+    assert.deepEqual(
+      c.view.scenes.map((sc) => sc.key),
+      ["idle", "working", "resting", "feedback"],
+    );
+    assert.equal(c.view.scenes[0]?.label, "待机", "中文名来自 label_zh");
+    const working = c.view.scenes.find((sc) => sc.key === "working");
+    assert.equal(working?.actions.length, 0);
+    assert.equal(working?.fallback, "work → think → idle", "空场景带回落链给面板显示");
+    const feedback = c.view.scenes.find((sc) => sc.key === "feedback");
+    assert.equal(feedback?.actions.length, 2, "同一场景能挂多段动作");
   });
 });
 

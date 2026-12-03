@@ -143,6 +143,7 @@ function boot(): void {
         id: b.id,
         name: b.name,
         groups: b.groups,
+        sceneCount: b.sceneCount,
         actions: b.actions,
         builtin: true,
         active: active?.id === b.id,
@@ -155,6 +156,7 @@ function boot(): void {
         id: i.id,
         name: i.name,
         groups: i.groups,
+        sceneCount: i.sceneCount,
         actions: i.actions,
         builtin: false,
         active: active?.id === i.id,
@@ -479,7 +481,14 @@ function boot(): void {
 
 /** 面板视图的白名单。`unknown` 从 IPC 过来，不能直接信。 */
 function isPanelView(v: unknown): v is PanelView {
-  return v === "panel" || v === "library" || v === "plugins" || v === "settings" || v === "debug";
+  return (
+    v === "panel" ||
+    v === "library" ||
+    v === "plugins" ||
+    v === "scenes" ||
+    v === "settings" ||
+    v === "debug"
+  );
 }
 
 /**
@@ -501,7 +510,7 @@ function installAppMenu(): void {
 }
 
 /**
- * UI 审计：把五个视图逐个打开，注入 scripts/ui-probe.js 测量，并存一张截图。
+ * UI 审计：把六个视图逐个打开，注入 scripts/ui-probe.js 测量，并存一张截图。
  *
  * 为什么不是"看一眼"：尺寸、溢出、字号、点击目标、对比度都能算出来。
  * 算出来的东西可以复测，肉眼不能。
@@ -532,7 +541,7 @@ async function runUiAudit(opts: { outDir: string; panel: DevPanel | undefined })
   }
 
   const probe = await readFile(path.join(appRoot, "scripts", "ui-probe.js"), "utf8");
-  const views: PanelView[] = ["panel", "library", "plugins", "settings", "debug"];
+  const views: PanelView[] = ["panel", "library", "plugins", "scenes", "settings", "debug"];
   const report: Record<string, unknown>[] = [];
 
   panel.open("panel");
@@ -608,13 +617,23 @@ async function runUpdateSmoke(opts: {
   await wait(900);
 
   const checked = await opts.updates.check();
+  // 应用前先量一次提示点：有更新必须看得见，否则"有更新就提示"无从验证
+  const beforeApply = await opts.panel?.evaluate(
+    `(() => {
+      const a = document.getElementById("s-update-action");
+      return {
+        action: a ? (a.textContent || "").trim() : "",
+        dot: !document.getElementById("s-update-dot")?.hidden,
+      };
+    })()`,
+  );
   const result = await opts.apply();
   await wait(600);
 
   const png = await opts.panel?.capturePng();
   if (png) await writeFile(`${opts.outDir}/panel.png`, png);
 
-  // 设置页新加了一行"更新目录"：必须确认它没有把卡片顶出去、页脚还在
+  // 设置页的"软件更新"行：必须确认它没有把卡片顶出去、页脚还在
   opts.panel?.setView("settings");
   await wait(500);
   const settingsPng = await opts.panel?.capturePng();
@@ -625,11 +644,13 @@ async function runUpdateSmoke(opts: {
     `(() => {
       const d = document.getElementById("s-update-dir");
       const b = d.getBoundingClientRect();
+      const a = document.getElementById("s-update-action");
       return {
         width: Math.round(b.width),
         bottom: Math.round(b.bottom),
         text: d.textContent || "",
-        openButton: !!document.getElementById("s-update-open"),
+        action: a ? (a.textContent || "").trim() : "",
+        dot: !document.getElementById("s-update-dot")?.hidden,
       };
     })()`,
   );
@@ -643,6 +664,7 @@ async function runUpdateSmoke(opts: {
       error: checked.error,
     },
     apply: result,
+    beforeApply,
     final: opts.updates.get(),
     settingsRow: probe,
   };

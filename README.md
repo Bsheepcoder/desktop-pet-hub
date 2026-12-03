@@ -31,13 +31,14 @@ npm run typecheck
 
 启动就是一只大肥鱼在桌面上待机。**不需要导入任何东西**——内置角色在 [apps/desktop/resources/characters/dafiyu](apps/desktop/resources/characters/dafiyu)，开发态在 `resources/`，打包后走 electron-builder 的 `extraResources` 落在 `process.resourcesPath/characters`（不进 asar，否则 `pet-media://` 的 `stat` 读不到）。
 
-**面板：一个固定窗口 900×560，五个视图**（右键宠物 → 打开面板）：
+**面板：一个固定窗口 900×560，六个视图**（右键宠物 → 打开面板）：
 
 | 视图 | 里面有什么 |
 |---|---|
 | 面板 | 比例、开机自启；三个入口（角色库 / 插件 / 设置） |
 | 角色库 | 已装的角色，可切换；最后一行是导入 |
 | 插件 | 空位（一阶段不做插件） |
+| 场景动作 | 当前角色的四个必备场景，每个挂 0..N 段动作；只读 |
 | 设置 | 外观（跟随/亮/暗）、比例、开机自启；**调试视图藏在这里** |
 | 调试 | 8 态梯子、回落链、真事件日志 |
 
@@ -82,7 +83,7 @@ npm run smoke:update
 **面板 UI 审计**（可测量项的回归，不需要人看图）：
 
 ```bash
-npm run audit:ui              # 五个视图：溢出、字号、点击目标、对比度、截断
+npm run audit:ui              # 六个视图：溢出、字号、点击目标、对比度、截断
 npm run audit:ui -- --banner  # 额外把更新横幅撑出来，量它带来的位移
 # → apps/desktop/.ui-audit/{panel,library,plugins,settings,debug}.png + report.json
 ```
@@ -219,7 +220,7 @@ npm run typecheck && npm test    # 合并前必须全绿
 | 拖拽能挪 + 位置落盘 | 过 | 合成 60px 拖拽：窗口 2237,1073 → 2183,1046，`settings.json` 同步 |
 | 单击不会把它挪走 | 过 | 合成单击后设置的 mtime 与内容均不变 |
 | 位置 + 比例在重启后恢复 | 过 | 比例 0/50/100 → 窗口 160/320/480px，重启后一致 |
-| 五视图固定面板 | 过 | 900×560 固定，左栏角色常驻；五个视图都在真窗口里截过 |
+| 六视图固定面板 | 过 | 900×560 固定，左栏角色常驻；六个视图都在真窗口里截过 |
 | 主题切换不挪布局 | 过 | 切亮/暗只换 CSS 变量，两屏叠图无位移 |
 | 设置文件的容错 | 过 | 5 项单测：缺文件 / 坏 JSON / 非法值 / 落盘读回 / 三档单调 |
 | 热更新：发现 / 应用 / 版本比较 / 路径穿越 / zip 炸弹 / 角色随包 | 过 | 16 项单测（`test/update.test.mjs`） |

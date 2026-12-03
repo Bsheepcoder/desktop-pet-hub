@@ -1,0 +1,27 @@
+@import "@fontsource-variable/stack-sans-headline";
+@import "@fontsource-variable/stack-sans-text";
+@import "@fontsource-variable/jetbrains-mono";
+
+/*
+ * 取自产品自身的面板配色（apps/desktop/src/renderer/debug/panel.css），
+ * 不另造一套：架构图就该用产品自己的墨与纸，绿色只有一个含义——"活着的那条路"。
+ */
+@theme {
+	--color-surface: #131210;
+	--color-panel: #1b1a17;
+	--color-surface-raised: #1b1a17;
+	--color-surface-foreground: #f4f1ea;
+	--color-muted: #a39b8d;
+	--color-quiet: #857e70;
+	--color-primary: #46c39a;
+	--color-primary-foreground: #08130f;
+	--color-border: #2a2823;
+	--color-line: #2a2823;
+	--color-tick: #4a463d;
+	--radius-card: 14px;
+	--font-display: "Stack Sans Headline Variable", "PingFang SC", "Microsoft YaHei", ui-sans-serif,
+		system-ui, sans-serif;
+	--font-sans: "Stack Sans Text Variable", "PingFang SC", "Microsoft YaHei", ui-sans-serif,
+		system-ui, sans-serif;
+	--font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Consolas, monospace;
+}

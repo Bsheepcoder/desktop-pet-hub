@@ -1,7 +1,7 @@
 /**
  * 面板渲染层。
  *
- * 五块内容（面板 / 角色库 / 插件 / 设置 / 调试）+ 一块空态，共用左栏。
+ * 六块内容（面板 / 角色库 / 场景动作 / 插件 / 设置 / 调试）+ 一块空态，共用左栏。
  * 左栏在 HTML 里、不在任何 view 里，所以这里压根不碰它——只更新母图。
  *
  * 三条规矩：
@@ -15,6 +15,7 @@ import type {
   DebugBridge,
   DebugStatus,
   PanelView,
+  SceneView,
   ThemePref,
   UnifiedState,
 } from "../../shared/ipc";
@@ -132,6 +133,7 @@ function render(status: DebugStatus): void {
 
   if (view === "panel") renderPanel(status);
   if (view === "library") renderLibrary(status);
+  if (view === "scenes") renderScenes(status);
   if (view === "settings") renderSettings(status);
   if (view === "debug") renderDebug(status);
 
@@ -144,8 +146,12 @@ function render(status: DebugStatus): void {
   renderUpdate(status);
 }
 
+let previousUpdatePhase: DebugStatus["update"]["phase"] | undefined;
+let suppressUpdateToast = false;
+
 /**
- * 更新横幅。
+ * 更新提示：只告知状态，不在这里放第二个按钮。
+ * 唯一的动作按钮在「设置 → 软件更新」，横幅只负责让"有更新"这件事被看见。
  *
  * 三条规矩（与面板其他文字一致）：
  *  1. 不出现百分比、不编造进度；
@@ -156,51 +162,66 @@ function renderUpdate(status: DebugStatus): void {
   const u = status.update;
   const bar = $("update-bar");
   const text = $("update-text");
-  const apply = $<HTMLButtonElement>("update-apply");
-  const toggle = $<HTMLButtonElement>("update-toggle");
   const notes = $("update-notes");
+
+  // 按钮状态跟状态走，不跟页面走：主面板上的提示点也要立刻亮起来
+  const action = $<HTMLButtonElement>("s-update-action");
+  const labels: Record<typeof u.phase, string> = {
+    idle: "打开目录",
+    available: "立即更新",
+    applying: "更新中",
+    applied: "已生效",
+    "needs-restart": "重启",
+    "needs-install": "打开目录",
+    error: "重试",
+  };
+  $("s-update-action-label").textContent = labels[u.phase];
+  action.dataset.phase = u.phase;
+  action.disabled = u.phase === "applying" || u.phase === "applied";
+  $("s-update-dot").hidden = u.phase !== "available";
 
   bar.dataset.phase = u.phase;
   bar.hidden = u.phase === "idle";
-  if (u.phase === "idle") return;
-
-  apply.disabled = false;
   notes.hidden = true;
+  if (u.phase === "idle") {
+    previousUpdatePhase = u.phase;
+    return;
+  }
 
   switch (u.phase) {
     case "available":
-      text.textContent = `发现 ${u.version}（当前 ${u.current}）`;
-      apply.textContent = "立即更新";
+      text.textContent = `发现 ${u.version}（当前 ${u.current}）· 到「设置 → 软件更新」安装`;
       renderNotes(notes, u.notes);
-      toggle.hidden = u.notes.length === 0;
+      notes.hidden = u.notes.length === 0;
       break;
     case "applying":
       text.textContent = "正在更新…";
-      apply.disabled = true;
-      toggle.hidden = true;
       break;
     case "applied":
       text.textContent = `已更新到 ${u.current}，无需重启`;
-      apply.textContent = "已生效";
-      apply.disabled = true;
-      toggle.hidden = true;
       break;
     case "needs-restart":
       text.textContent = `${u.version} 需要重启一次`;
-      apply.textContent = "重启";
-      toggle.hidden = true;
       break;
     case "needs-install":
       text.textContent = "这个包改动了主程序，请换安装包";
-      apply.textContent = "打开更新目录";
-      toggle.hidden = true;
       break;
     case "error":
       text.textContent = u.error ? `更新失败：${u.error}` : "更新失败";
-      apply.textContent = "重试";
-      toggle.hidden = true;
       break;
   }
+
+  // 只在"刚发现更新"时提示一次，避免每次状态推送都弹一遍
+  if (u.phase === "available" && previousUpdatePhase !== "available" && !suppressUpdateToast) {
+    toast(`发现 ${u.version}，可在「设置 → 软件更新」安装`);
+  }
+  previousUpdatePhase = u.phase;
+}
+
+/** 投递目录很长，显示时只留末两段；完整路径仍保留在 title 里。 */
+function shortPath(input: string): string {
+  const parts = input.replaceAll("\\", "/").split("/").filter(Boolean);
+  return parts.length > 3 ? `…/${parts.slice(-2).join("/")}` : input;
 }
 
 function renderNotes(host: HTMLElement, list: string[]): void {
@@ -237,6 +258,9 @@ function renderStage(status: DebugStatus): void {
 
 function renderPanel(status: DebugStatus): void {
   const c = status.character;
+  const hasUpdate = status.update.phase === "available";
+  $("p-settings-note").textContent = hasUpdate ? "有更新" : "外观与调试";
+  $("p-update-dot").hidden = !hasUpdate;
   const label = LABEL[status.state];
   $("p-state").textContent = label.name;
   $("p-gloss").textContent = label.gloss;
@@ -256,6 +280,135 @@ function renderPanel(status: DebugStatus): void {
     : "打包后才真正生效";
 
   $("p-count").textContent = `${status.characters.length} 个角色`;
+  $("p-scenes").textContent = status.character
+    ? `${status.character.scenes.length} 个场景`
+    : "先导入角色";
+}
+
+/** core 组名 → 统一状态展示名。只用于场景页画翻译链，不参与任何裁决。 */
+const GROUP_STATE_LABEL: Record<string, string> = {
+  idle: "idle",
+  work: "working",
+  rest: "paused",
+  alert: "waiting",
+};
+
+/** 场景动作页：渲染当前角色的场景容器与它们各自挂的动作。只读。 */
+function renderScenes(status: DebugStatus): void {
+  const c = status.character;
+  const list = $("sc-list");
+  list.textContent = "";
+
+  if (!c) {
+    const empty = document.createElement("p");
+    empty.className = "scene-empty";
+    empty.textContent = "还没有角色。先导入一个角色包，这里才会列出它的场景。";
+    list.append(empty);
+    $("sc-count").textContent = "—";
+    return;
+  }
+
+  $("sc-count").textContent = `${c.scenes.length} 个场景 · ${c.actions.length} 段动作`;
+
+  for (const scene of c.scenes) list.append(sceneCard(scene, status.actionFile));
+
+  // 两个预留位：二阶段才做，这里只留窗口，点了给回执，不放假表单。
+  list.append(slotCard("Agent 创建场景", "二阶段", "Agent 按上下文新建场景并投事件；入口留在状态宿主，渲染层不用动。"));
+  list.append(slotCard("手动创建场景", "待开放", "用户自建场景名，但必须导入对应视频才生效——没有素材的场景不会被路由选中。"));
+}
+
+function sceneCard(scene: SceneView, playing: string | undefined): HTMLElement {
+  const card = document.createElement("section");
+  card.className = "scene-card" + (scene.required ? "" : " scene-custom");
+
+  const head = document.createElement("div");
+  head.className = "scene-head";
+  const title = document.createElement("span");
+  title.className = "scene-title";
+  title.textContent = scene.label;
+  head.append(title);
+  if (scene.required) {
+    const tag = document.createElement("span");
+    tag.className = "scene-tag";
+    tag.textContent = "必备";
+    head.append(tag);
+  }
+  const key = document.createElement("span");
+  key.className = "scene-key";
+  key.textContent = `${scene.key}/`;
+  head.append(key);
+  card.append(head);
+
+  // 翻译链：包 key → core 组 → 统一状态
+  const chain = document.createElement("div");
+  chain.className = "scene-chain";
+  chain.textContent = scene.group
+    ? `${scene.key} → ${scene.group} → ${GROUP_STATE_LABEL[scene.group] ?? scene.group}`
+    : `${scene.key} → 自定义（不参与路由）`;
+  card.append(chain);
+
+  const label = document.createElement("div");
+  label.className = "scene-sub";
+  label.textContent = `场景动作 · ${scene.actions.length}`;
+  card.append(label);
+
+  if (scene.actions.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "scene-empty-actions";
+    empty.textContent = "此组暂无动作";
+    card.append(empty);
+    if (scene.fallback) {
+      const fb = document.createElement("div");
+      fb.className = "scene-fallback";
+      fb.textContent = `运行时回落 ${scene.fallback}`;
+      card.append(fb);
+    }
+  } else {
+    const rows = document.createElement("div");
+    rows.className = "scene-actions";
+    for (const a of scene.actions) {
+      const row = document.createElement("div");
+      row.className = "scene-action";
+      const name = document.createElement("span");
+      name.className = "scene-action-name";
+      name.textContent = a.name;
+      row.append(name);
+      if (playing === a.name) {
+        const live = document.createElement("span");
+        live.className = "scene-live";
+        live.textContent = "正在播";
+        row.append(live);
+      }
+      const meta = document.createElement("span");
+      meta.className = "scene-action-meta";
+      meta.textContent = a.loop ? "循环" : "";
+      row.append(meta);
+      rows.append(row);
+    }
+    card.append(rows);
+  }
+  return card;
+}
+
+function slotCard(name: string, badge: string, detail: string): HTMLElement {
+  const card = document.createElement("section");
+  card.className = "scene-slot";
+  const head = document.createElement("div");
+  head.className = "scene-slot-head";
+  const label = document.createElement("span");
+  label.className = "scene-slot-label";
+  label.textContent = `+ ${name}`;
+  const tag = document.createElement("span");
+  tag.className = "scene-slot-badge";
+  tag.textContent = badge;
+  head.append(label, tag);
+  card.append(head);
+  const note = document.createElement("p");
+  note.className = "scene-slot-note";
+  note.textContent = detail;
+  card.append(note);
+  card.addEventListener("click", () => toast("这个功能二阶段开放"));
+  return card;
 }
 
 function renderLibrary(status: DebugStatus): void {
@@ -345,8 +498,9 @@ function textBlock(name: string, note: string): HTMLElement {
 }
 
 function renderSettings(status: DebugStatus): void {
-  $("s-update-dir").textContent = status.update.inboxDir;
-  $("s-update-dir").title = status.update.inboxDir;
+  const dir = $("s-update-dir");
+  dir.textContent = shortPath(status.update.inboxDir);
+  dir.title = status.update.inboxDir;
 
   const seg = $("s-theme");
   const index = Math.max(0, THEME_ORDER.indexOf(status.settings.theme));
@@ -574,27 +728,35 @@ function wire(): void {
   $("e-import").addEventListener("click", () => void importWithToast());
   $("s-quit").addEventListener("click", () => bridge.quit());
 
-  $("s-update-open").addEventListener("click", () => bridge.openUpdateFolder());
+  // 软件更新：唯一的下载/更新入口。先重扫投递箱，再按阶段决定下一步。
+  $("s-update-action").addEventListener("click", () => void runUpdateAction());
+}
 
-  $("update-toggle").addEventListener("click", () => {
-    const notes = $("update-notes");
-    notes.hidden = !notes.hidden;
-  });
-
-  // 点完一次就把按钮按住：主进程在写盘，重复点击只会拿到 "正在更新"
-  $("update-apply").addEventListener("click", async () => {
-    const u = latest?.update;
-    if (!u) return;
-    if (u.phase === "needs-install") {
+/**
+ * 一颗按钮走完"检查 → 下载/应用"。
+ * idle / needs-install 打开投递目录（把安装包放这里）；其余阶段交给更新服务。
+ */
+async function runUpdateAction(): Promise<void> {
+  const btn = $<HTMLButtonElement>("s-update-action");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  suppressUpdateToast = true;
+  try {
+    const s = await bridge.checkUpdate();
+    const phase = s.update.phase;
+    if (phase === "available" || phase === "needs-restart" || phase === "error") {
+      const r = await bridge.applyUpdate();
+      if (r.restarted) return; // 进程正在退出，别再碰 DOM
+      toast(r.message, r.ok ? "ok" : "error");
+      render(await bridge.getStatus());
+    } else {
       bridge.openUpdateFolder();
-      return;
+      render(s);
     }
-
-    $<HTMLButtonElement>("update-apply").disabled = true;
-    const r = await bridge.applyUpdate();
-    // restarted 为真时进程正在退出，不要碰 DOM
-    if (!r.restarted) render(await bridge.getStatus());
-  });
+  } finally {
+    suppressUpdateToast = false;
+  }
+  btn.disabled = false;
 }
 
 async function boot(): Promise<void> {

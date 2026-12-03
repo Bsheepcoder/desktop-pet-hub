@@ -44,16 +44,50 @@ export interface ActionView {
   loop: boolean;
 }
 
+/**
+ * 一个场景：包里的一个状态目录，下面挂 0..N 段动作。
+ * 与 `groups` 的分别：`groups` 只有有动作的场景；`scenes` 保留包里声明过的空场景。
+ */
+export interface SceneView {
+  /** 包里的场景 key：idle / working / resting / feedback（或自定义）。 */
+  key: string;
+  /** 中文名，来自 label_zh；没有就用 key。 */
+  label: string;
+  /**
+   * 场景动作的归类键：基础场景是翻译后的 core 组名（idle/work/rest/alert），
+   * 自定义场景就是它的 key。状态机只认前者，自定义场景不会被选中。
+   */
+  group: string;
+  /** 该场景下的动作；允许为空。 */
+  actions: ActionView[];
+  /** 是否四个基础场景之一。 */
+  required: boolean;
+  /**
+   * 空场景的回落链展示文案（如 "work → think → idle"），由数据层用 core 映射推导。
+   * 非空场景为 undefined——UI 不手写回落链。
+   */
+  fallback?: string;
+}
+
 export interface CharacterView {
   id: string;
   name: string;
   description: string;
   actions: ActionView[];
+  /** 有动作的场景集合，状态回落链读它。 */
   groups: string[];
+  /** 包里声明过的完整场景列表（含空场景），场景页读它。 */
+  scenes: SceneView[];
 }
 
-/** 面板的五块内容。左栏的角色不随它变。 */
-export type PanelView = "panel" | "library" | "plugins" | "settings" | "debug";
+/** 面板的视图。左栏的角色不随它变。 */
+export type PanelView =
+  | "panel"
+  | "library"
+  | "plugins"
+  | "scenes"
+  | "settings"
+  | "debug";
 
 /** 外观偏好。`auto` 跟随系统深浅。 */
 export type ThemePref = "auto" | "light" | "dark";
@@ -80,6 +114,8 @@ export interface CharacterSummary {
   name: string;
   /** 已有组，例如 alert / idle / rest。 */
   groups: string[];
+  /** 场景数（含空场景），角色库列表用。 */
+  sceneCount: number;
   actions: number;
   builtin: boolean;
   active: boolean;
@@ -92,6 +128,8 @@ export interface CharacterRef {
   name: string;
   description: string;
   groups: string[];
+  /** 面板场景页用；桌宠页不用。 */
+  scenes: SceneView[];
   portrait: string | undefined;
   /** 面板左栏要播和桌面上同一段动画，所以动作表也得带过来。 */
   actions: ActionView[];
