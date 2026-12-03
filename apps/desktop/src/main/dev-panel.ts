@@ -60,7 +60,7 @@ export class DevPanel {
       resizable: false,
       maximizable: false,
       fullscreenable: false,
-      title: "Desktop Pet",
+      title: "宠坞",
       show: false,
       backgroundColor: "#131210",
       webPreferences: {

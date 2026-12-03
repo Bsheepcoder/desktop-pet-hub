@@ -30,8 +30,8 @@
     "esbuild": "^0.24.0"
   },
   "build": {
-    "appId": "com.desktop-pet.hub",
-    "productName": "DesktopPet",
+    "appId": "com.homeport.desktop",
+    "productName": "Homeport",
     "directories": {
       "output": "release"
     },
@@ -82,7 +82,7 @@
         "LSMinimumSystemVersion": "13.0",
         "CFBundleDocumentTypes": [
           {
-            "CFBundleTypeName": "Desktop Pet Package",
+            "CFBundleTypeName": "Homeport Character Package",
             "CFBundleTypeRole": "Viewer",
             "LSHandlerRank": "Owner",
             "LSItemContentTypes": [
@@ -114,7 +114,7 @@
         "to": "LICENSES/dafiyu-EN.txt"
       }
     ],
-    "artifactName": "DesktopPet-${version}-${os}-${arch}.${ext}",
+    "artifactName": "Homeport-${version}-${os}-${arch}.${ext}",
     "publish": [
       {
         "provider": "github",
@@ -127,7 +127,7 @@
       "allowToChangeInstallationDirectory": true,
       "perMachine": false,
       "createDesktopShortcut": true,
-      "shortcutName": "Desktop Pet"
+      "shortcutName": "宠坞"
     },
     "electronVersion": "34.5.8",
     "npmRebuild": false

@@ -112,9 +112,9 @@ jobs:
 
             | 平台 | 文件 |
             |---|---|
-            | Windows 64 位 | `DesktopPet-*-win-x64.exe` |
-            | macOS Apple Silicon | `DesktopPet-*-mac-arm64.dmg` |
-            | macOS Intel | `DesktopPet-*-mac-x64.dmg` |
+            | Windows 64 位 | `Homeport-*-win-x64.exe` |
+            | macOS Apple Silicon | `Homeport-*-mac-arm64.dmg` |
+            | macOS Intel | `Homeport-*-mac-x64.dmg` |
 
             ## 关于 macOS 签名
 
@@ -125,7 +125,7 @@ jobs:
 
             ```bash
             # 1) 移除隔离属性（推荐，一次就好）
-            xattr -dr com.apple.quarantine /Applications/DesktopPet.app
+            xattr -dr com.apple.quarantine /Applications/Homeport.app
 
             # 2) 右键点图标 → 打开 → 再点"打开"
             ```

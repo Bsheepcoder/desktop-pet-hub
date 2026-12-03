@@ -1,6 +1,6 @@
-# Desktop Pet Hub
+# 宠坞 · Homeport
 
-把角色放在桌面上：一阶段是**一只会回应你的玩具**；二阶段再接 Agent，让它知道自己该干什么。
+**桌宠的母港。** 把角色放在桌面上
 定位与人群见 [产品定位分析](docs/产品定位分析.md)。**当前只做一阶段，且只发内测包（不做签名/安装包）。**
 
 - Windows + macOS 同一份代码；**一阶段只在 Windows 上真机验证过**，mac 只在有机器时随内测包发
@@ -99,7 +99,7 @@ macos-latest 上分别打包并发布。**在 Apple Silicon 上交叉打 Windows
 自带的 wine 4.0.1 只有 x86 版本，`bad CPU type`。详细流程与检查清单见 [RELEASING.md](RELEASING.md)。
 
 macOS 产物当前**未签名**：首次打开会被 Gatekeeper 拦下，需要
-`xattr -dr com.apple.quarantine /Applications/DesktopPet.app` 放行。
+`xattr -dr com.apple.quarantine /Applications/Homeport.app` 放行。
 
 ---
 
