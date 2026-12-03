@@ -13,10 +13,14 @@ on:
 
 permissions:
   contents: write
+  # 需要 actions:write 才能让同组的旧运行被自动取消
+  actions: write
 
+# 同一个 tag 只留最新一次运行：重打 tag 时，卡在排队里的旧运行会被取消，
+# 否则旧的 queued 运行会一直占着 macOS runner，新的永远等不到。
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:
