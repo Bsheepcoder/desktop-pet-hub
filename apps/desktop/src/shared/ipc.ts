@@ -153,6 +153,9 @@ export interface UpdateState {
   inboxDir: string;
 }
 
+/** 回执的两种语气：成功用陈述，失败用告警色并停久一点。 */
+export type ToastKind = "ok" | "error";
+
 /** 应用一次更新的结果。`restarted` 为真时进程正在退出，调用方不要再碰 DOM。 */
 export interface ApplyResult {
   ok: boolean;
@@ -201,6 +204,8 @@ export interface DebugBridge {
   applyUpdate(): Promise<ApplyResult>;
   /** 打开投递目录，让用户知道包该放哪儿。 */
   openUpdateFolder(): void;
+  /** 主进程发来的一句回执（双击坏包、切换失败之类，界面上必须有解释）。 */
+  onToast(cb: (t: { text: string; kind: ToastKind }) => void): void;
   closePanel(): void;
   quit(): void;
 }

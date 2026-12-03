@@ -119,7 +119,11 @@ function boot(): void {
   app.on("open-file", (event, filePath) => {
     event.preventDefault();
     if (app.isReady() && panel) {
-      void panel.importFromPath(filePath);
+      // 应用已经在跑：导入完要当面回话，不然用户以为双击没反应
+      void panel.importFromPath(filePath).then((r) => {
+        if (!r.ok) panel?.open("library");
+        panel?.toast(r.message, r.ok ? "ok" : "error");
+      });
     } else {
       pendingOpen.push(filePath);
     }
@@ -259,7 +263,17 @@ function boot(): void {
       htmlPath: path.join(rendererRoot, "debug", "index.html"),
       charactersRoot,
       host,
-      onCharacterImported: () => pet?.send({ type: "set-playback", playing: true }),
+      /**
+       * 导入成功后做两件事：
+       *  1. 把"当前在用哪只"写进设置——否则重启后按目录名排序兜底，
+       *     可能回到上一次导入的那只，用户会以为"我的角色被换了"；
+       *  2. 让桌宠页恢复播放（导入前可能处于暂停）。
+       */
+      onCharacterImported: () => {
+        const id = host.getView()?.id;
+        if (id) settings.setCharacterId(id);
+        pet?.send({ type: "set-playback", playing: true });
+      },
       listCharacters,
     });
 
@@ -271,6 +285,7 @@ function boot(): void {
       current = (await loadInstalled(charactersRoot)) ?? (await loadBuiltinCharacter(builtinRoot));
     }
     if (current) host.setCharacter(current);
+    console.log(`[pack] 当前角色：${current ? `${current.view.name}（${current.view.id}）` : "无"}`);
 
     await pet.load(path.join(rendererRoot, "pet", "index.html"));
 
@@ -296,8 +311,9 @@ function boot(): void {
     for (const p of [...(fromArgv ? [fromArgv] : []), ...pendingOpen]) {
       const r = await panel.importFromPath(p);
       // 失败必须留痕：否则用户双击一个坏包，看到的是"什么都没发生"
-      if (!r.ok) console.error(`[pack] ${p} → ${r.message}`);
-      else console.log(`[pack] ${r.message}`);
+      console.error(`[pack] ${p} → ${r.message}`);
+      if (!r.ok) panel.open("library");
+      panel.toast(r.message, r.ok ? "ok" : "error");
     }
     pendingOpen.length = 0;
 
@@ -384,6 +400,7 @@ function boot(): void {
         pet?.send({ type: "set-playback", playing: true });
       } else {
         console.error(`[pack] 切换角色失败：${id}`);
+        panel?.toast(`「${id}」加载失败，还在用上一只`, "error");
       }
     }
     await panel?.pushStatus();
@@ -505,6 +522,13 @@ async function runUiAudit(opts: { outDir: string; panel: DevPanel | undefined })
   panel.open("panel");
   await wait(1000);
 
+  // 开机导入留下的回执（双击坏包要靠它解释），在视图切换之前取样
+  const toastAtStart = await panel.evaluate(`(() => {
+    const el = document.getElementById("toast");
+    if (!el) return null;
+    return { hidden: el.hidden, kind: el.dataset.kind || "", text: el.textContent || "" };
+  })()`);
+
   for (const view of views) {
     panel.setView(view);
     await wait(650);
@@ -516,7 +540,31 @@ ${probe}
     report.push({ view, data });
   }
 
-  await writeFile(path.join(opts.outDir, "report.json"), JSON.stringify(report, null, 2), "utf8");
+  // 操作回执：出现要可见、要在窗口内、几秒后要自己消失
+  const toastCheck = await panel.evaluate(`(async () => {
+    const el = document.getElementById("toast");
+    if (!el) return { error: "页面里没有 #toast" };
+    if (typeof window.__toast !== "function") return { error: "没有 __toast 钩子" };
+    window.__toast("这是一条测试回执：导入角色包会在这里回话", "ok");
+    await new Promise((r) => setTimeout(r, 320));
+    const b = el.getBoundingClientRect();
+    const shown = {
+      hidden: el.hidden,
+      on: el.dataset.on,
+      w: Math.round(b.width),
+      h: Math.round(b.height),
+      right: Math.round(b.right),
+      bottom: Math.round(b.bottom),
+      text: el.textContent || "",
+      font: getComputedStyle(el).fontSize,
+    };
+    const shiftsLayout = document.documentElement.scrollHeight > innerHeight + 1;
+    await new Promise((r) => setTimeout(r, 4200));
+    return { shown, shiftsLayout, after: { hidden: el.hidden, on: el.dataset.on } };
+  })()`);
+
+  const payload = { views: report, toastAtStart, toast: toastCheck };
+  await writeFile(path.join(opts.outDir, "report.json"), JSON.stringify(payload, null, 2), "utf8");
   console.log(`[ui-audit] ${report.length} 个视图 → ${opts.outDir}`);
   await wait(150);
   app.exit(0);

@@ -1324,3 +1324,44 @@ button.entry:hover {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+
+/* ── 操作回执 ─────────────────────────────────────────
+ *
+ * 浮在右栏底部，fixed 不参与布局：出现与消失都不该让任何东西挪位。
+ * 失败时停久一点（8s 对 4s）——用户要读那句话，还得决定下一步做什么。
+ */
+
+.toast {
+	position: fixed;
+	right: 32px;
+	bottom: 28px;
+	max-width: 460px;
+	padding: 10px 14px;
+	border-radius: 10px;
+	background: var(--panel);
+	box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--line);
+	color: var(--fg);
+	font-size: 12px;
+	line-height: 1.55;
+	opacity: 0;
+	transform: translateY(6px);
+	transition:
+		opacity 160ms ease,
+		transform 160ms ease;
+	pointer-events: none;
+	z-index: 20;
+}
+
+.toast[data-on="1"] {
+	opacity: 1;
+	transform: translateY(0);
+}
+
+.toast[data-kind="error"] {
+	box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px #e0645a;
+	color: #e0645a;
+}
+
+.light .toast[data-kind="error"] {
+	color: #b23c31;
+}

@@ -70,7 +70,9 @@ if (code !== 0 || !existsSync(file)) {
   process.exit(1);
 }
 
-const report = JSON.parse(await readFile(file, "utf8"));
+const payload = JSON.parse(await readFile(file, "utf8"));
+const report = payload.views ?? [];
+const toast = payload.toast;
 
 // ── 把测量结果打成人能读的摘要 ──────────────────────────
 
@@ -121,6 +123,28 @@ for (const { view, data } of report) {
   }
   for (const t of data.outOfView ?? []) {
     findings.push({ sev: "major", view, msg: `元素超出窗口：${t.el} → right ${t.right} / bottom ${t.bottom}` });
+  }
+}
+
+// 操作回执：它浮在内容之上，出错时用户唯一的解释来源
+if (toast?.error) {
+  findings.push({ sev: "blocker", view: "toast", msg: toast.error });
+} else if (toast) {
+  const { shown, after, shiftsLayout } = toast;
+  if (shown.hidden || shown.on !== "1") {
+    findings.push({ sev: "blocker", view: "toast", msg: "触发后没有显示" });
+  }
+  if (shown.w < 120 || shown.h < 20) {
+    findings.push({ sev: "major", view: "toast", msg: `回执尺寸异常 ${shown.w}×${shown.h}` });
+  }
+  if (shown.right > 900 + 1 || shown.bottom > 560 + 1 || shown.w > 900) {
+    findings.push({ sev: "major", view: "toast", msg: `回执超出窗口：right ${shown.right} / bottom ${shown.bottom}` });
+  }
+  if (shiftsLayout) {
+    findings.push({ sev: "major", view: "toast", msg: "回执出现时把页面撑出了滚动条（它应该浮在上面，不参与布局）" });
+  }
+  if (!after.hidden) {
+    findings.push({ sev: "major", view: "toast", msg: "4.2 秒后仍然可见，自动消失失效" });
   }
 }
 

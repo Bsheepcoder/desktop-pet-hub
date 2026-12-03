@@ -270,12 +270,12 @@ function renderLibrary(status: DebugStatus): void {
   const importRow = document.createElement("button");
   importRow.type = "button";
   importRow.className = "entry dashed";
-  importRow.append(plusThumb(), textBlock("导入角色包", "character-forge/1 或 pet-pack-state/1"));
+  importRow.append(plusThumb(), textBlock("导入角色包", "选一个 zip，立刻换成本人"));
   const tail = document.createElement("span");
   tail.className = "entry-tail";
   tail.textContent = ".zip";
   importRow.append(tail);
-  importRow.addEventListener("click", () => void bridge.importPack());
+  importRow.addEventListener("click", () => void importWithToast());
   list.append(importRow);
 }
 
@@ -313,7 +313,11 @@ function entryRow(c: CharacterSummary): HTMLElement {
     tail.className = "entry-tail";
     tail.textContent = "换成它";
     row.append(tail);
-    row.addEventListener("click", () => void bridge.useCharacter(c.id));
+    row.addEventListener("click", async () => {
+      const next = await bridge.useCharacter(c.id);
+      if (next.character?.id === c.id) toast(`已换成「${next.character.name}」`);
+      else toast(`「${c.name}」加载失败，还在用上一只`, "error");
+    });
   }
 
   return row;
@@ -457,6 +461,49 @@ function renderDebug(status: DebugStatus): void {
   }
 }
 
+// ── 操作回执 ───────────────────────────────────────────
+
+let toastTimer: number | undefined;
+
+/**
+ * 一句回执。
+ *
+ * 为什么必须有：导入失败以前只在主进程 `console.error`，用户看到的是
+ * "点了按钮，什么都没发生"——这和"成功但没变化"无法区分。
+ * 失败停 8 秒、成功停 4 秒；文案由主进程给，这里不加工。
+ */
+function toast(text: string, kind: "ok" | "error" = "ok"): void {
+  const el = $("toast");
+  el.textContent = text;
+  el.dataset.kind = kind;
+  el.hidden = false;
+  // 先归零再置位，才能在连续两次提示时重新触发进场过渡
+  el.dataset.on = "0";
+  requestAnimationFrame(() => {
+    el.dataset.on = "1";
+  });
+
+  if (toastTimer !== undefined) window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(
+    () => {
+      el.dataset.on = "0";
+      el.hidden = true;
+    },
+    kind === "error" ? 8000 : 4000,
+  );
+}
+
+// 诊断钩子：让 UI 审计能直接触发一次回执，验证尺寸与自动消失。
+// 只影响渲染层，不暴露任何主进程能力。
+(window as unknown as { __toast?: typeof toast }).__toast = toast;
+
+async function importWithToast(): Promise<void> {
+  const r = await bridge.importPack();
+  // 取消不算失败：不弹提示，避免"关掉对话框也被吼一句"
+  if (r.ok) toast(r.message);
+  else if (!/已取消/.test(r.message)) toast(r.message, "error");
+}
+
 function mono(text: string): HTMLElement {
   const el = document.createElement("span");
   el.className = "mono";
@@ -524,7 +571,7 @@ function wire(): void {
     });
   }
 
-  $("e-import").addEventListener("click", () => void bridge.importPack());
+  $("e-import").addEventListener("click", () => void importWithToast());
   $("s-quit").addEventListener("click", () => bridge.quit());
 
   $("s-update-open").addEventListener("click", () => bridge.openUpdateFolder());
@@ -553,6 +600,8 @@ function wire(): void {
 async function boot(): Promise<void> {
   wire();
   bridge.onStatus((s) => render(s));
+  // 主进程自己发起的操作（双击坏包、切换失败）也从这里回话
+  bridge.onToast((t) => toast(t.text, t.kind));
   render(await bridge.getStatus());
   // 主进程用它判断"新渲染层真的跑起来了"：更新失败时靠它触发回滚
   (window as unknown as { __PANEL_BOOTED__: boolean }).__PANEL_BOOTED__ = true;

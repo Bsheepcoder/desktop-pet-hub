@@ -79,6 +79,11 @@ export class DevPanel {
     this.win.webContents.on("did-finish-load", () => {
       this.show();
       void this.pushStatus();
+      if (this.pendingToast) {
+        const t = this.pendingToast;
+        this.pendingToast = undefined;
+        this.win?.webContents.send("panel:toast", t);
+      }
     });
     this.win.on("closed", () => {
       this.win = undefined;
@@ -87,6 +92,8 @@ export class DevPanel {
   }
 
   private shown = false;
+  /** 页面还没加载完时收到的回执，先存着——直接 send 会丢。 */
+  private pendingToast: { text: string; kind: "ok" | "error" } | undefined;
 
   private show(): void {
     if (this.shown || !this.win || this.win.isDestroyed()) return;
@@ -129,6 +136,20 @@ export class DevPanel {
       await new Promise((r) => setTimeout(r, 120));
     }
     return false;
+  }
+
+  /**
+   * 让面板弹一句回执。用于主进程自己发起的操作（双击坏包、切换角色失败）：
+   * 这些路径不走 IPC 返回，没有它用户就只能看到"什么都没发生"。
+   */
+  toast(text: string, kind: "ok" | "error" = "ok"): void {
+    // 窗口还没建、或刚建还在导航：直接 send 会被静默丢弃。
+    // 这两种情况都必须排队——开机导入失败时面板根本没开过。
+    if (!this.win || this.win.isDestroyed() || !this.shown) {
+      this.pendingToast = { text, kind };
+      return;
+    }
+    this.win.webContents.send("panel:toast", { text, kind });
   }
 
   /** 冒烟/诊断用：在页面里求一个表达式，原样返回结果（可以取 DOM 尺寸）。 */
