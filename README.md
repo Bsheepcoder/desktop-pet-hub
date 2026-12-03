@@ -87,12 +87,19 @@ npm run audit:ui -- --banner  # 额外把更新横幅撑出来，量它带来的
 # → apps/desktop/.ui-audit/{panel,library,plugins,settings,debug}.png + report.json
 ```
 
-打包（**内测阶段不需要**，直接发源码目录或 `npm run dev` 即可）：
+打包与发布（两个平台分开打，产物由 CI 挂到同一个 Release）：
 
 ```bash
-npm run dist:win     # NSIS，x64
-npm run dist:mac     # dmg + zip，arm64/x64
+npm run dist:win     # NSIS，x64 —— 需在 Windows 上跑
+npm run dist:mac     # dmg + zip，arm64 + x64
 ```
+
+推一个 `v*` tag 就会触发 [release.yml](.github/workflows/release.yml)，在 windows-latest 与
+macos-latest 上分别打包并发布。**在 Apple Silicon 上交叉打 Windows 包会失败**——electron-builder
+自带的 wine 4.0.1 只有 x86 版本，`bad CPU type`。详细流程与检查清单见 [RELEASING.md](RELEASING.md)。
+
+macOS 产物当前**未签名**：首次打开会被 Gatekeeper 拦下，需要
+`xattr -dr com.apple.quarantine /Applications/DesktopPet.app` 放行。
 
 ---
 
@@ -194,6 +201,7 @@ npm run typecheck && npm test    # 合并前必须全绿
 - [产品定位分析](docs/产品定位分析.md) —— 人群、两阶段定位、平台策略、取舍与风险（**定方向先读这份**）
 - [MVP方案](docs/MVP方案.md) —— 范围、阶段、验收、工作量
 - [运行时更新方案](docs/design/运行时更新方案.md) —— 本地热更新的边界、磁盘格式、回滚与验收
+- [RELEASING.md](RELEASING.md) —— 双平台打包、签名现状、发布检查清单
 - `docs/design/` —— 表现层方案、架构设计、可行性评估等上游设计文档（接入类文档属于二阶段）
 
 ---

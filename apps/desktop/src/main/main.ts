@@ -6,7 +6,7 @@
  */
 
 import { app, BrowserWindow, ipcMain, Menu, shell } from "electron";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
 import { UNIFIED_STATES, type UnifiedState } from "@desktop-pet/core";
@@ -328,7 +328,10 @@ function boot(): void {
 
     // ── UI 审计：逐视图测量尺寸/溢出/对比度，产出 report.json + 截图 ──
     if (process.env.PET_UI_AUDIT) {
-      await runUiAudit({ outDir: process.env.PET_UI_AUDIT, panel });
+      await runUiAudit({ outDir: process.env.PET_UI_AUDIT, panel }).catch((e) => {
+        console.error(`[ui-audit] 失败：${String(e)}`);
+        app.exit(3);
+      });
     }
 
     // ── 更新冒烟：真窗口 + 真包，证明热更与回滚都能用 ──
@@ -512,6 +515,19 @@ async function runUiAudit(opts: { outDir: string; panel: DevPanel | undefined })
   if (!panel) {
     await writeFile(path.join(opts.outDir, "report.json"), JSON.stringify({ error: "面板未就绪" }, null, 2), "utf8");
     app.exit(1);
+    return;
+  }
+
+  // 审计探针不在安装包里（scripts/ 不进 asar）：打包态跑到这里说明是误用，
+  // 直接说清楚并退出，不要留下一个"进程活着但什么都不做"的悬挂窗口。
+  if (app.isPackaged || !existsSync(path.join(appRoot, "scripts", "ui-probe.js"))) {
+    await writeFile(
+      path.join(opts.outDir, "report.json"),
+      JSON.stringify({ error: "UI 审计只能在开发态运行（需要 scripts/ui-probe.js）" }, null, 2),
+      "utf8",
+    );
+    console.error("[ui-audit] 打包态不支持 UI 审计，请用 npm run audit:ui");
+    app.exit(2);
     return;
   }
 

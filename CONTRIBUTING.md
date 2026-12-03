@@ -25,6 +25,7 @@ npm install          # 中国大陆网络慢的话：cp npmrc.example .npmrc
 | `npm run smoke:update` | 热更新端到端：好包热更 + 坏包回滚 |
 | `npm run audit:ui` | 面板五视图的尺寸/溢出/对比度/点击目标测量 |
 | `npm run update:pack -- --version x.y.z` | 打一个本地热更新包 |
+| `npm run dist:win` / `dist:mac` | 出安装包（详见 [RELEASING.md](RELEASING.md)） |
 
 ## 提交前必须全绿
 

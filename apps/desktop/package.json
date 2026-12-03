@@ -17,7 +17,7 @@
     "audit:ui": "npm run build && node scripts/audit-ui.mjs",
     "update:pack": "npm run build && node scripts/build-update.mjs",
     "dist:win": "npm run build && electron-builder --win --x64",
-    "dist:mac": "npm run build && electron-builder --mac"
+    "dist:mac": "npm run build && electron-builder --mac --arm64 --x64"
   },
   "dependencies": {
     "@desktop-pet/core": "0.1.0",
@@ -25,7 +25,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.9.0",
-    "electron": "^34.0.0",
+    "electron": "34.5.8",
     "electron-builder": "^25.1.8",
     "esbuild": "^0.24.0"
   },
@@ -48,15 +48,33 @@
     ],
     "win": {
       "target": [
-        "nsis"
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
       ]
     },
     "mac": {
       "target": [
-        "dmg",
-        "zip"
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
       ],
       "category": "public.app-category.utilities",
+      "identity": null,
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
       "extendInfo": {
@@ -77,6 +95,45 @@
           }
         ]
       }
-    }
+    },
+    "extraFiles": [
+      {
+        "from": "../../LICENSE",
+        "to": "LICENSE"
+      },
+      {
+        "from": "../../LICENSE-ASSETS.md",
+        "to": "LICENSE-ASSETS.md"
+      },
+      {
+        "from": "resources/characters/dafiyu/LICENSE-ZH.txt",
+        "to": "LICENSES/dafiyu-ZH.txt"
+      },
+      {
+        "from": "resources/characters/dafiyu/LICENSE-EN.txt",
+        "to": "LICENSES/dafiyu-EN.txt"
+      }
+    ],
+    "artifactName": "DesktopPet-${version}-${os}-${arch}.${ext}",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Bsheepcoder",
+        "repo": "desktop-pet-hub"
+      }
+    ],
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "shortcutName": "Desktop Pet"
+    },
+    "electronVersion": "34.5.8",
+    "npmRebuild": false
+  },
+  "author": {
+    "name": "蒙古绵羊",
+    "email": "qxd.husile@gmail.com"
   }
 }
