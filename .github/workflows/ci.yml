@@ -30,6 +30,8 @@ jobs:
       - name: 安装依赖
         run: npm ci
 
+      # 注意：@desktop-pet/core 通过 prepare 钩子在 npm ci 时构建。
+      # 若某天换成 npm install --ignore-scripts，这里会以 TS2307 失败。
       - name: 类型检查
         run: npm run typecheck
 
