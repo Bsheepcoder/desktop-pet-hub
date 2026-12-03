@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'"
+    />
+    <title>调试面板</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #17181c;
+        --card: #202228;
+        --line: #2e3138;
+        --fg: #e8eaef;
+        --dim: #9aa1ae;
+        --accent: #4c9aff;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 16px;
+        font: 13px/1.5 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        background: var(--bg);
+        color: var(--fg);
+      }
+      h1 {
+        margin: 0 0 4px;
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .sub {
+        margin: 0 0 16px;
+        color: var(--dim);
+        font-size: 12px;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 12px;
+        margin-bottom: 12px;
+      }
+      .card h2 {
+        margin: 0 0 10px;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--dim);
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+      .states {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 8px;
+      }
+      button {
+        font: inherit;
+        color: var(--fg);
+        background: #2a2d34;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 8px 4px;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #33363f;
+      }
+      button.active {
+        background: var(--accent);
+        border-color: var(--accent);
+        color: #fff;
+      }
+      button.wide {
+        width: 100%;
+        padding: 9px;
+      }
+      .row {
+        display: flex;
+        gap: 8px;
+      }
+      .row > * {
+        flex: 1;
+      }
+      .kv {
+        display: grid;
+        grid-template-columns: 84px 1fr;
+        gap: 4px 10px;
+        font-size: 12px;
+      }
+      .kv dt {
+        color: var(--dim);
+      }
+      .kv dd {
+        margin: 0;
+        font-family: ui-monospace, Menlo, Consolas, monospace;
+        word-break: break-all;
+      }
+      .log {
+        max-height: 220px;
+        overflow: auto;
+        font-family: ui-monospace, Menlo, Consolas, monospace;
+        font-size: 11.5px;
+        line-height: 1.6;
+      }
+      .log div {
+        display: grid;
+        grid-template-columns: 52px 1fr;
+        gap: 8px;
+        padding: 1px 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+      }
+      .log .t {
+        color: var(--dim);
+      }
+      .msg {
+        min-height: 16px;
+        font-size: 12px;
+        color: var(--dim);
+      }
+      .warn {
+        color: #ffb454;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Desktop Pet — 调试面板</h1>
+    <p class="sub">没有接任何 Agent 也能验证表现层：下面的按钮就是唯一的状态来源。</p>
+
+    <div class="card">
+      <h2>角色包</h2>
+      <button id="import" class="wide">选择角色包…</button>
+      <p id="msg" class="msg"></p>
+    </div>
+
+    <div class="card">
+      <h2>8 个统一状态</h2>
+      <div class="states" id="states"></div>
+      <div class="row" style="margin-top: 8px">
+        <button id="flood">随机灌 30 条</button>
+        <button id="reset">回到 idle</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>当前</h2>
+      <dl class="kv">
+        <dt>状态</dt><dd id="k-state">—</dd>
+        <dt>排队</dt><dd id="k-pending">—</dd>
+        <dt>动作组</dt><dd id="k-group">—</dd>
+        <dt>动作</dt><dd id="k-action">—</dd>
+        <dt>角色</dt><dd id="k-char">—</dd>
+        <dt>已有组</dt><dd id="k-groups">—</dd>
+      </dl>
+    </div>
+
+    <div class="card">
+      <h2>事件（新在上）</h2>
+      <div class="log" id="log"></div>
+    </div>
+
+    <script src="./debug.js"></script>
+  </body>
+</html>

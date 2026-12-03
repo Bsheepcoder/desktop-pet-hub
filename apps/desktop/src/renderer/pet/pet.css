@@ -1,0 +1,60 @@
+/* 透明窗：整页不能有底色，否则四周会有一圈黑边 */
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  /* 拖拽/选中的默认行为会让宠物"拖出"一块蓝影 */
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+#stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 空白区域不吃事件由主进程的 setIgnoreMouseEvents 控制，
+     这里再加 draggable=false 防止原生拖拽启动 */
+  -webkit-app-region: no-drag;
+}
+
+#stage video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  /* 关键：透明背景，否则 video 的默认黑底会把整块区域涂黑 */
+  background: transparent;
+  opacity: 0;
+  transition: opacity 120ms linear;
+  pointer-events: none;
+}
+
+#stage video.visible {
+  opacity: 1;
+}
+
+/* 没有角色时的提示：半透明小字，不抢视觉 */
+#hint {
+  position: absolute;
+  bottom: 6px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font: 12px/1.4 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: rgba(255, 255, 255, 0.75);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+
+#stage[data-empty="0"] #hint {
+  display: none;
+}

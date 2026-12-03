@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; media-src pet-media:; img-src pet-media:"
+    />
+    <title>pet</title>
+    <link rel="stylesheet" href="./pet.css" />
+  </head>
+  <body>
+    <div id="stage" data-empty="1">
+      <video id="a" playsinline muted disablepictureinpicture></video>
+      <video id="b" playsinline muted disablepictureinpicture></video>
+      <div id="hint">右键导入角色包</div>
+    </div>
+    <script src="./pet.js"></script>
+  </body>
+</html>
