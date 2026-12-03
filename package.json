@@ -18,7 +18,10 @@
     "typecheck": "npm run typecheck -w @desktop-pet/core && npm run typecheck -w @desktop-pet/desktop && npm run typecheck:renderer -w @desktop-pet/desktop",
     "smoke": "npm run smoke -w @desktop-pet/desktop --",
     "dist:win": "npm run dist:win -w @desktop-pet/desktop --",
-    "dist:mac": "npm run dist:mac -w @desktop-pet/desktop --"
+    "dist:mac": "npm run dist:mac -w @desktop-pet/desktop --",
+    "audit:ui": "npm run audit:ui -w @desktop-pet/desktop --",
+    "update:pack": "npm run update:pack -w @desktop-pet/desktop --",
+    "smoke:update": "npm run smoke:update -w @desktop-pet/desktop --"
   },
   "devDependencies": {
     "typescript": "^5.6.3"
