@@ -101,6 +101,8 @@ DesktopPet-${version}-${os}-${arch}.${ext}
 发布前：
 
 - [ ] `package.json` 与 `APP_VERSION` 版本一致
+- [ ] 根脚本的 `dist:*` 结尾保留 `--`：没有它，`-- --publish never` 里的
+      `--publish` 会被内层 npm 吃掉，只剩 `never`，报 `Unknown argument: never`
 - [ ] `npm run typecheck && npm test` 全绿
 - [ ] 本机跑过一次 `npm run dist:mac`，安装包能打开（未签名时记得 `xattr`）
 - [ ] Release 说明里的下载表与实际文件名对得上
