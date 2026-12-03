@@ -1,0 +1,114 @@
+{
+	"version": 1,
+	"type": "vetta-design",
+	"canvas": {
+		"zoom": 0.36945280494653254,
+		"x": 89.90356098743621,
+		"y": 651.115417519
+	},
+	"frames": [
+		{
+			"id": "debug",
+			"file": "frames/debug.tsx",
+			"x": 1877,
+			"y": 9,
+			"width": 900,
+			"height": 560,
+			"title": "调试视图",
+			"meta": {
+				"width": 900,
+				"height": 560,
+				"title": "调试视图"
+			}
+		},
+		{
+			"id": "first-run",
+			"file": "frames/first-run.tsx",
+			"x": 904,
+			"y": 9,
+			"width": 900,
+			"height": 560,
+			"title": "还没有角色",
+			"meta": {
+				"width": 900,
+				"height": 560,
+				"title": "还没有角色"
+			}
+		},
+		{
+			"id": "index-light",
+			"file": "frames/index-light.tsx",
+			"x": -166,
+			"y": -796,
+			"width": 900,
+			"height": 560,
+			"title": "面板 · 亮色",
+			"meta": {
+				"width": 900,
+				"height": 560,
+				"title": "面板 · 亮色"
+			}
+		},
+		{
+			"id": "index",
+			"file": "frames/index.tsx",
+			"x": -166,
+			"y": -30.99999999999998,
+			"width": 900,
+			"height": 560,
+			"title": "面板",
+			"meta": {
+				"width": 900,
+				"height": 560,
+				"title": "面板"
+			}
+		},
+		{
+			"id": "library",
+			"file": "frames/library.tsx",
+			"x": 904,
+			"y": -807,
+			"width": 900,
+			"height": 560,
+			"title": "角色库",
+			"meta": {
+				"width": 900,
+				"height": 560,
+				"title": "角色库"
+			}
+		},
+		{
+			"id": "plugins",
+			"file": "frames/plugins.tsx",
+			"x": 2810,
+			"y": -807,
+			"width": 900,
+			"height": 560,
+			"title": "插件",
+			"meta": {
+				"width": 900,
+				"height": 560,
+				"title": "插件"
+			}
+		},
+		{
+			"id": "settings",
+			"file": "frames/settings.tsx",
+			"x": 1830,
+			"y": -807,
+			"width": 900,
+			"height": 560,
+			"title": "设置",
+			"meta": {
+				"width": 900,
+				"height": 560,
+				"title": "设置"
+			}
+		}
+	],
+	"defaultFrameSize": {
+		"width": 420,
+		"height": 560
+	},
+	"interactionMode": "desktop"
+}

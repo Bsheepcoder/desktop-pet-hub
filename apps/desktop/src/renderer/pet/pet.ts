@@ -23,9 +23,13 @@ const videos: [HTMLVideoElement, HTMLVideoElement] = [
 let active = 0;
 let actions: ActionView[] = [];
 let currentAction: string | undefined;
+/** 最长边上限。小/中/大 = 240/320/400，由主进程推下来。 */
+let maxEdge = 320;
 /** 用户刚点过/拖过：这段时间内不切镜头，避免"正要摸它它却换姿势"。 */
 let userHoldUntil = 0;
 const USER_HOLD_MS = 1000;
+/** 超过这个位移才算拖。小于它的抖动是“点了一下”。 */
+const DRAG_THRESHOLD = 4;
 
 const current = (): HTMLVideoElement => videos[active]!;
 const spare = (): HTMLVideoElement => videos[1 - active]!;
@@ -78,6 +82,13 @@ function handle(cmd: PetCommand): void {
       ? actions.find((a) => a.name === cmd.actionFile && a.group === cmd.group)
       : undefined;
     if (next) crossfadeTo(next);
+    return;
+  }
+  if (cmd.type === "set-scale") {
+    maxEdge = Math.max(64, Math.round(cmd.maxEdge));
+    // 立刻按新尺寸重报，主进程会马上改窗口大小
+    const v = current();
+    if (v.src) reportGeometry(v);
     return;
   }
   if (cmd.type === "set-playback") {
@@ -139,7 +150,6 @@ function reportGeometry(v: HTMLVideoElement): void {
 function computeDisplaySize(v: HTMLVideoElement): { width: number; height: number } {
   const vw = v.videoWidth || 300;
   const vh = v.videoHeight || 300;
-  const maxEdge = 320;
   const scale = Math.min(1, maxEdge / Math.max(vw, vh));
   return {
     width: Math.round(vw * scale),
@@ -177,28 +187,41 @@ function computeHitbox(v: HTMLVideoElement, size: { width: number; height: numbe
 }
 
 function wireInteractions(): void {
+  /** 按下但还没确定是“点”还是“拖”：先记起点，移动超过 4px 才算拖。 */
+  let pending: { x: number; y: number } | undefined;
   let dragging = false;
 
   stage.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
-    dragging = true;
-    userHoldUntil = Date.now() + USER_HOLD_MS;
+    pending = { x: e.clientX, y: e.clientY };
+    dragging = false;
     stage.setPointerCapture(e.pointerId);
-    bridge.beginWindowMove({ x: e.clientX, y: e.clientY });
   });
 
   stage.addEventListener("pointermove", (e) => {
-    if (!dragging) return;
+    if (!pending) return;
+
+    if (!dragging) {
+      // 4px 阈值：小于它的抖动是“点了一下”，不应该把宠物挪走
+      if (Math.hypot(e.clientX - pending.x, e.clientY - pending.y) < DRAG_THRESHOLD) return;
+      dragging = true;
+      userHoldUntil = Date.now() + USER_HOLD_MS;
+      bridge.beginWindowMove({ x: pending.x, y: pending.y });
+    }
+
     e.preventDefault();
     bridge.moveWindow();
   });
 
   const end = (e: PointerEvent): void => {
-    if (!dragging) return;
+    if (!pending) return;
+    if (dragging) {
+      userHoldUntil = Date.now() + USER_HOLD_MS;
+      bridge.endWindowMove();
+    }
     dragging = false;
-    userHoldUntil = Date.now() + USER_HOLD_MS;
+    pending = undefined;
     if (stage.hasPointerCapture(e.pointerId)) stage.releasePointerCapture(e.pointerId);
-    bridge.endWindowMove();
   };
 
   stage.addEventListener("pointerup", end);

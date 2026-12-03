@@ -16,6 +16,8 @@ export type PetCommand =
   | { type: "set-character"; character: CharacterView | undefined }
   | { type: "set-state"; state: UnifiedState; group: string | undefined; actionFile: string | undefined }
   | { type: "set-playback"; playing: boolean }
+  /** 缩放：最长边的像素上限。比例 0–100 → 160–480px，50 = 320（本来的大小）。 */
+  | { type: "set-scale"; maxEdge: number }
   | { type: "set-debug-frame"; enabled: boolean };
 
 /** 桌宠页 → 主：布局与交互回执。 */
@@ -33,7 +35,7 @@ export interface PetBridge {
 }
 
 export interface ActionView {
-  /** 动作显示名，来自 character.json 的 `name`。 */
+  /** 动作显示名，来自包清单里的 `name` / `scene`。 */
   name: string;
   /** 动作组，决定它在哪个状态下被选中。 */
   group: string;
@@ -50,21 +52,113 @@ export interface CharacterView {
   groups: string[];
 }
 
-/** 诊断面板 → 主。 */
+/** 面板的五块内容。左栏的角色不随它变。 */
+export type PanelView = "panel" | "library" | "plugins" | "settings" | "debug";
+
+/** 外观偏好。`auto` 跟随系统深浅。 */
+export type ThemePref = "auto" | "light" | "dark";
+
+/**
+ * 存在 userData/settings.json 里的东西。
+ *
+ * `scale` 是滑条位置 0–100，**不是**给用户看的数字：50 = 它本来的大小。
+ * 内部存位置而不是百分比，是因为"能不给用户看数就不看"——
+ * 这个值只在换算成像素时才有意义。
+ */
+export interface PanelSettings {
+  theme: ThemePref;
+  scale: number;
+  autostart: boolean;
+  position?: { x: number; y: number };
+  /** 上次在用哪个角色；没有就按"导入的优先、内置兜底"的顺序找。 */
+  characterId?: string;
+}
+
+/** 角色库里的一行。 */
+export interface CharacterSummary {
+  id: string;
+  name: string;
+  /** 已有组，例如 alert / idle / rest。 */
+  groups: string[];
+  actions: number;
+  builtin: boolean;
+  active: boolean;
+  /** 面板母图（`pet-media://`），没有就是 undefined。 */
+  portrait: string | undefined;
+}
+
+export interface CharacterRef {
+  id: string;
+  name: string;
+  description: string;
+  groups: string[];
+  portrait: string | undefined;
+  /** 面板左栏要播和桌面上同一段动画，所以动作表也得带过来。 */
+  actions: ActionView[];
+  /** 当前在播的动作名；面板据此切视频。 */
+  actionFile: string | undefined;
+}
+
+/**
+ * 本地热更新。
+ *
+ * 设计成"能热的部分就热"：
+ *  - 只换渲染层（面板 + 桌宠页）与角色资源 → `requiresRestart: false`，窗口 reload 就行；
+ *  - 改了主进程 → `requiresRestart: true`，按按钮会 `app.relaunch()`。
+ * 不假装主进程能热替换，那是 Electron 做不到的事。
+ */
+export interface UpdateState {
+  available: boolean;
+  /** 本次可更新的版本；没有可用更新时等于 current。 */
+  version: string;
+  /** 当前实际生效的版本（可能是上次热更新上去的）。 */
+  current: string;
+  releasedAt: string | undefined;
+  notes: string[];
+  requiresRestart: boolean;
+  /** 已经热更新完成，横幅改成"已是最新"。 */
+  applied: boolean;
+  error: string | undefined;
+}
+
+/** 状态宿主吐出来的那部分（面板负责再补 view 与 characters）。 */
+export interface HostStatus {
+  state: UnifiedState;
+  pending: UnifiedState | undefined;
+  group: string | undefined;
+  actionFile: string | undefined;
+  /** 本态实际按顺序试过的组；命中的那个是最后一个（全没命中则空）。 */
+  tried: string[];
+  character: CharacterRef | undefined;
+  settings: PanelSettings;
+  /** 开机自启在开发态（未打包）写不进开机项，面板要如实标注。 */
+  autostartEffective: boolean;
+  update: UpdateState;
+  /** 最近 30 条"收到什么 → 判成什么"。 */
+  log: { at: number; from: string; to: UnifiedState; reason: string }[];
+}
+
+export interface DebugStatus extends HostStatus {
+  view: PanelView;
+  characters: CharacterSummary[];
+}
+
+/** 面板 → 主。白名单，渲染层拿不到 ipcRenderer 本身。 */
 export interface DebugBridge {
   setState(state: UnifiedState): void;
   flood(count: number): void;
   getStatus(): Promise<DebugStatus>;
   onStatus(cb: (s: DebugStatus) => void): void;
+  navigate(view: PanelView): Promise<DebugStatus>;
+  setTheme(theme: ThemePref): Promise<DebugStatus>;
+  setScale(pos: number): Promise<DebugStatus>;
+  setAutostart(on: boolean): Promise<DebugStatus>;
+  useCharacter(id: string): Promise<DebugStatus>;
   importPack(): Promise<{ ok: boolean; message: string }>;
-}
-
-export interface DebugStatus {
-  state: UnifiedState;
-  pending: UnifiedState | undefined;
-  group: string | undefined;
-  actionFile: string | undefined;
-  character: { id: string; name: string; groups: string[] } | undefined;
-  /** 最近 30 条"收到什么 → 判成什么"。 */
-  log: { at: number; from: string; to: UnifiedState; reason: string }[];
+  /** 重新扫一次更新目录。 */
+  checkUpdate(): Promise<DebugStatus>;
+  /** 应用已发现的更新；返回是否需要重启。 */
+  applyUpdate(): Promise<{ ok: boolean; message: string; restarted: boolean }>;
+  closePanel(): void;
+  quit(): void;
 }

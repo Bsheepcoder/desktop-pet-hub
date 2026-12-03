@@ -14,7 +14,7 @@ import {
   type UnifiedState,
 } from "@desktop-pet/core";
 
-import type { CharacterView } from "../shared/ipc";
+import type { CharacterRef, CharacterView, HostStatus, PanelSettings, UpdateState } from "../shared/ipc";
 import type { ImportedCharacter } from "./character-store";
 
 const TICK_MS = 100;
@@ -32,17 +32,33 @@ export class StateHost {
   private timer: NodeJS.Timeout | undefined;
   private group: string | undefined;
   private actionFile: string | undefined;
+  /** 本态按顺序试过的组，给面板画回落链用。 */
+  private tried: string[] = [];
   private readonly log: { at: number; from: string; to: UnifiedState; reason: string }[] = [];
 
   constructor(
     private readonly emit: (state: UnifiedState, group: string | undefined, actionFile: string | undefined) => void,
     private readonly events: StateHostEvents,
-    options: { disableDecay?: boolean } = {},
+    options: {
+      disableDecay?: boolean;
+      settings?: () => PanelSettings;
+      /** 未打包时开机自启写不进系统，面板要如实标注。 */
+      autostartEffective?: boolean;
+      /** 本地热更新状态；面板顶部的横幅读它。 */
+      update?: () => UpdateState;
+    } = {},
   ) {
     this.machine = new StateMachine(Date.now(), {
       disableDecay: options.disableDecay ?? true,
     });
+    this.readSettings = options.settings ?? (() => ({ theme: "auto", scale: 50, autostart: false }));
+    this.autostartEffective = options.autostartEffective ?? true;
+    this.readUpdate = options.update ?? (() => NO_UPDATE);
   }
+
+  private readonly readSettings: () => PanelSettings;
+  private readonly autostartEffective: boolean;
+  private readonly readUpdate: () => UpdateState;
 
   start(): void {
     if (this.timer) return;
@@ -61,7 +77,23 @@ export class StateHost {
     this.recompute(true);
   }
 
-  getCharacter(): CharacterView | undefined {
+  getCharacter(): CharacterRef | undefined {
+    const c = this.character;
+    if (!c) return undefined;
+    return {
+      id: c.view.id,
+      name: c.view.name,
+      description: c.view.description,
+      groups: c.view.groups,
+      portrait: c.portrait,
+      // 面板左栏要播和桌面同一段，所以动作表和当前动作都带上
+      actions: c.view.actions,
+      actionFile: this.actionFile,
+    };
+  }
+
+  /** 桌宠页要的是完整视图（含 actions），面板只要摘要——两个方法不合并。 */
+  getView(): CharacterView | undefined {
     return this.character?.view;
   }
 
@@ -109,20 +141,18 @@ export class StateHost {
     }
   }
 
-  status() {
+  status(): HostStatus {
     const snap = this.machine.snapshot();
     return {
       state: snap.state,
       pending: snap.pending,
       group: this.group,
       actionFile: this.actionFile,
-      character: this.character
-        ? {
-            id: this.character.view.id,
-            name: this.character.view.name,
-            groups: this.character.view.groups,
-          }
-        : undefined,
+      tried: this.tried,
+      character: this.getCharacter(),
+      settings: this.readSettings(),
+      autostartEffective: this.autostartEffective,
+      update: this.readUpdate(),
       log: this.log,
     };
   }
@@ -156,6 +186,7 @@ export class StateHost {
     if (!character) {
       this.group = undefined;
       this.actionFile = undefined;
+      this.tried = [];
       this.emit(state, undefined, undefined);
       this.events.onStatus();
       return;
@@ -164,6 +195,7 @@ export class StateHost {
     const available = new Set(character.view.groups);
     const explained = explainGroup(state, available);
     const group = explained.group;
+    this.tried = explained.tried;
 
     if (!group) {
       // 连 idle 都没有：冻结首帧，别弹框
@@ -174,7 +206,11 @@ export class StateHost {
       return;
     }
 
-    const action = character.view.actions.find((a) => a.group === group);
+    const candidates = character.view.actions.filter((a) => a.group === group);
+    // 组没变就继续播手上这个；组变了才重新挑。这条是幂等性的来源：
+    // 同一状态反复 recompute 不能每次都换动作，否则 100ms 一次的心跳会变成幻灯片。
+    const kept = candidates.find((a) => a.name === this.actionFile);
+    const action = kept ?? pickCandidate(candidates);
     const unchanged = !force && group === this.group && action?.name === this.actionFile;
     this.group = group;
     this.actionFile = action?.name;
@@ -193,7 +229,31 @@ const REASON_TEXT: Record<string, string> = {
   initial: "初始",
 };
 
+/** 没有更新服务时的空状态（单测、早启阶段用）。 */
+const NO_UPDATE: UpdateState = {
+  available: false,
+  version: "0.0.0",
+  current: "0.0.0",
+  releasedAt: undefined,
+  notes: [],
+  requiresRestart: false,
+  applied: false,
+  error: undefined,
+};
+
+/**
+ * 同组有多个动作时挑一个。
+ *
+ * 只在“组发生变化”时被调用，所以它天然兼容 `set-state` 的幂等性：
+ * 状态不变 → 保留手上这个（见 recompute 里的 kept）→ 不会重发指令。
+ * 单动作组仍走同一条路，行为与以前完全一致。
+ */
+function pickCandidate<T>(list: readonly T[]): T | undefined {
+  if (list.length <= 1) return list[0];
+  return list[Math.floor(Math.random() * list.length)];
+}
+
 /** 给外部（面板）看"这个包现在会怎么映射"的辅助。 */
-export function previewMapping(view: CharacterView, state: UnifiedState): string | undefined {
+export function previewMapping(view: { groups: string[] }, state: UnifiedState): string | undefined {
   return pickGroup(state, new Set(view.groups));
 }

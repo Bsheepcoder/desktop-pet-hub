@@ -1,0 +1,150 @@
+@import "@fontsource-variable/stack-sans-headline";
+@import "@fontsource-variable/stack-sans-text";
+
+/*
+ * 两套主题，一套令牌。
+ *
+ * 色只有一个来源：玉色（--color-primary）。它不装饰，只表示"活着"——
+ * 当前状态的那一点、开机自启的开关、当前选中的那一格。别的颜色都是中性墨与纸。
+ * 暗色里它是亮的 #46c39a；亮色里必须压深到 #0b7355，否则在暖纸底上读不出来。
+ *
+ * `.light` 覆盖同名的 CSS 变量：Tailwind 生成的工具类读的是 var()，
+ * 所以把 `.light` 挂在任意子树上，整块区域就换主题，不用改任何一个 className。
+ */
+@theme {
+	--color-surface: #131210; /* 地面 */
+	--color-panel: #1b1a17; /* 一层台阶：面板、输入框、瓦片 */
+	--color-surface-foreground: #f4f1ea;
+	--color-muted: #a39b8d; /* 次要说明文字 */
+	--color-quiet: #857e70; /* 小字与版本号，仍要过 4.5:1 */
+	--color-primary: #46c39a;
+	--color-primary-foreground: #08130f;
+	--color-line: #2a2823; /* 只做分隔，不做框 */
+	--color-tick: #4a463d; /* 装饰刻度，不当文字色 */
+	--radius-card: 14px;
+	--font-display: "Stack Sans Headline Variable", "PingFang SC", "Microsoft YaHei", ui-sans-serif,
+		system-ui, sans-serif;
+	--font-sans: "Stack Sans Text Variable", "PingFang SC", "Microsoft YaHei", ui-sans-serif,
+		system-ui, sans-serif;
+}
+
+.light {
+	--color-surface: #f2efe8;
+	--color-panel: #fbf9f4;
+	--color-surface-foreground: #1a1815;
+	--color-muted: #55514a;
+	--color-quiet: #6b6659;
+	--color-primary: #0b7355;
+	--color-primary-foreground: #f6fbf8;
+	--color-line: #e2ddd0;
+	--color-tick: #c8c2b3;
+}
+
+/*
+ * 角色的舞台。
+ *
+ * 四层前后关系，同向叠出纵深：
+ *   底（远）→ 顶光（远）→ 背光（中）→ 地面与接触影（中）→ 角色（近）→ 暗角（最近）
+ * 不用模糊滤镜，也不用噪点贴图：全是渐变与内阴影，所以截图和预览里表现一致。
+ *
+ * 亮色里纵深感不靠“光”而靠“影”——暖纸底色上光池几乎看不见，
+ * 所以换白背光与暖灰地面、加强四周的暖灰暗角。
+ */
+
+.stage {
+	background: linear-gradient(180deg, #372f24 0%, #252019 52%, #17130f 100%);
+	box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06) inset;
+}
+
+/* 远：一束从左上方落下的光，不是在面板上刷一层白，而是真的有一处亮 */
+.stage-light {
+	background: radial-gradient(72% 44% at 22% -8%, rgba(255, 255, 255, 0.14), transparent 66%);
+}
+
+/* 中：背光——把她的轮廓从背景里推出来，这是景深真正生效的那一层 */
+.stage-back {
+	background: radial-gradient(40% 30% at 52% 58%, rgba(255, 255, 255, 0.07), transparent 72%);
+}
+
+/*
+ * 中：地面。只有一团光落在她脚下，没有描地干线——
+ * 描一根线就把画面变回“框套框”；光的衰减自己就能说明“这里有个平面”。
+ */
+.stage-floor {
+	background: radial-gradient(72% 26% at 50% 94%, rgba(255, 255, 255, 0.11), transparent 76%);
+}
+
+.stage-vignette {
+	box-shadow: inset 0 0 60px 20px rgba(0, 0, 0, 0.5);
+}
+
+/* 两层接触影：紧的一层是脚，散的一层是环境遮罩。一层影子永远读不出深度 */
+.contact {
+	background: rgba(0, 0, 0, 0.72);
+	filter: blur(5px);
+}
+
+.contact-soft {
+	background: rgba(0, 0, 0, 0.42);
+	filter: blur(15px);
+}
+
+.light .stage {
+	background: linear-gradient(180deg, #fffefb 0%, #f8f2e6 52%, #eee5d2 100%);
+	box-shadow: 0 0 0 1px rgba(120, 100, 70, 0.16) inset;
+}
+
+.light .stage-light {
+	background: radial-gradient(72% 44% at 22% -8%, rgba(255, 255, 255, 1), transparent 66%);
+}
+
+.light .stage-back {
+	background: radial-gradient(40% 30% at 52% 58%, rgba(255, 255, 255, 0.9), transparent 72%);
+}
+
+.light .stage-floor {
+	background: radial-gradient(72% 26% at 50% 94%, rgba(126, 102, 66, 0.16), transparent 76%);
+}
+
+.light .stage-vignette {
+	box-shadow: inset 0 0 54px 18px rgba(96, 80, 56, 0.2);
+}
+
+.light .contact {
+	background: rgba(70, 56, 36, 0.4);
+}
+
+.light .contact-soft {
+	background: rgba(70, 56, 36, 0.18);
+}
+
+/*
+ * 动效统一走 CSS transition，不写入场动画：
+ *  - 入场动画在截图/预览里会停在半途，等于没有校验；
+ *  - 切换才需要动的地方只有三处：主题色、滑块的位移、按下的回弹。
+ * 时长也不同：颜色 180ms 走 ease，位移 260ms 走 ease-out（弹簧感靠曲线，不靠弹）。
+ */
+@layer utilities {
+	.t-theme {
+		transition:
+			background-color 180ms ease,
+			color 180ms ease,
+			border-color 180ms ease,
+			box-shadow 180ms ease;
+	}
+
+	.t-slide {
+		transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+	}
+
+	.t-press {
+		transition:
+			transform 120ms ease,
+			background-color 120ms ease,
+			color 120ms ease;
+	}
+
+	.t-press:active {
+		transform: scale(0.985);
+	}
+}

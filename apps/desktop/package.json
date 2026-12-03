@@ -36,6 +36,12 @@
       "src/renderer/**/*",
       "package.json"
     ],
+    "extraResources": [
+      {
+        "from": "resources/characters",
+        "to": "characters"
+      }
+    ],
     "win": {
       "target": [
         "nsis"

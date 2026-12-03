@@ -1,10 +1,12 @@
 # Desktop Pet Hub
 
-把 Agent 的运行状态渲染成桌面角色。**本仓库当前只有表现层，不含任何 Agent 接入。**
+把角色放在桌面上：一阶段是**一只会回应你的玩具**；二阶段再接 Agent，让它知道自己该干什么。
+定位与人群见 [产品定位分析](docs/产品定位分析.md)。**当前只做一阶段，且只发内测包（不做签名/安装包）。**
 
-- Windows + macOS 双端，同一份代码
-- 角色包格式复用 `character-forge/1`（来自 `character-generator-v1`）
-- 状态一律由调试面板灌入 —— "没有 Agent 也能验证兼容性"是本项目的第一条设计约束
+- Windows + macOS 同一份代码；**一阶段只在 Windows 上真机验证过**，mac 只在有机器时随内测包发
+- 角色包认两种格式：`character-forge/1`（`character.json`）与 `pet-pack-state/1`（`states.json`）；**内测版内置 1 个官方角色（大肥鱼），开箱即用**
+- 状态一律由调试面板灌入 —— "没有 Agent 也能验证渲染"是项目的第一条设计约束
+- 当前**互动层尚未实现**（点击/悬停/双击/自主行为/托盘/位置记忆），见 [MVP方案](docs/MVP方案.md) 第三节 S4
 
 ---
 
@@ -23,12 +25,29 @@
 ```bash
 npm install
 npm run dev          # 构建并启动
-npm test             # 24 项：core 状态机 13 + 导入链路 11
+npm test             # 37 项：core 状态机 13 + 导入链路 18 + 设置 6
 npm run typecheck
 ```
 
-首次启动没有角色，调试面板会自动弹出，点“选择角色包”导入一个 `character-forge/1` 的 zip。
-示例包可用 `character-generator-v1` 的导出结果。
+启动就是一只大肥鱼在桌面上待机。**不需要导入任何东西**——内置角色在 [apps/desktop/resources/characters/dafiyu](apps/desktop/resources/characters/dafiyu)，开发态在 `resources/`，打包后走 electron-builder 的 `extraResources` 落在 `process.resourcesPath/characters`（不进 asar，否则 `pet-media://` 的 `stat` 读不到）。
+
+**面板：一个固定窗口 900×560，五个视图**（右键宠物 → 打开面板）：
+
+| 视图 | 里面有什么 |
+|---|---|
+| 面板 | 比例、开机自启；三个入口（角色库 / 插件 / 设置） |
+| 角色库 | 已装的角色，可切换；最后一行是导入 |
+| 插件 | 空位（一阶段不做插件） |
+| 设置 | 外观（跟随/亮/暗）、比例、开机自启；**调试视图藏在这里** |
+| 调试 | 8 态梯子、回落链、真事件日志 |
+
+**左侧角色在所有视图里都不变**——它在外壳上，不在任何一个视图里。窗口尺寸也固定，所以切页时它不会跳。
+
+**比例是一条轨道，没有数字**：`小 ——●—— 大`，中点 = 它本来的大小（= 最长边 320px，即 7.2 技术底线的测量口径）。实测 0 / 50 / 100 → 窗口 160 / 320 / 480px。位置在松手时写入 `userData/settings.json`，重启恢复；单击不会把它挪走（位移 ≥ 4px 才算拖）。
+
+要换角色：右键宠物 → "导入角色包…"，选一个 zip。**导入的包优先于内置角色**；导入失败会回退到内置那只，不会变成空窗。
+
+> 内置角色当前只带 `idle / resting / feedback` 三组，而包的 `working` 目录是空的。所以**思考/干活/完成/出错四个态都播同一段待机动画**，只有"等你"和"暂停"看得出区别。重新导包补上 `working` 就能解决，不需要改代码。详见 [MVP方案](docs/MVP方案.md) §九。
 
 **冒烟测试**（带真窗口 + 逐态截图，不需要人看）：
 
@@ -39,7 +58,7 @@ npm run smoke -- "D:\path\to\pack.zip"
 
 它验三件单测验不了的事：Chromium 真能解 alpha WebM、窗口真的是透明的、8 个状态真的换画面。
 
-打包：
+打包（**内测阶段不需要**，直接发源码目录或 `npm run dev` 即可）：
 
 ```bash
 npm run dist:win     # NSIS，x64
@@ -96,7 +115,7 @@ apps/desktop/
 |---|---|---|---|
 | waiting | 7 | 否 | alert → work → idle |
 | error | 6 | 是 | error → idle |
-| paused | 5 | 是 | idle |
+| paused | 5 | 是 | rest → idle |
 | working | 4 | 否 | work → think → idle |
 | thinking | 3 | 否 | think → work → idle |
 | done | 2 | 是 | done → idle |
@@ -111,8 +130,9 @@ apps/desktop/
 
 ## 文档
 
+- [产品定位分析](docs/产品定位分析.md) —— 人群、两阶段定位、平台策略、取舍与风险（**定方向先读这份**）
 - [MVP方案](docs/MVP方案.md) —— 范围、阶段、验收、工作量
-- `docs/design/` —— 表现层方案、架构设计、可行性评估等上游设计文档
+- `docs/design/` —— 表现层方案、架构设计、可行性评估等上游设计文档（接入类文档属于二阶段）
 
 ---
 
@@ -121,10 +141,18 @@ apps/desktop/
 | 项 | 结论 | 证据 |
 |---|---|---|
 | 状态机（优先级 / 驻留 / 衰减） | 过 | 13 项单测 |
-| 角色包导入（穿越拦截 / NFC-NFD / 反斜杠条目 / 缺失动作） | 过 | 11 项单测 |
+| 角色包导入（穿越拦截 / NFC-NFD / 反斜杠条目 / 缺失动作） | 过 | 18 项单测 |
+| `pet-pack-state/1`（states.json）+ 状态词表翻译 | 过 | 单测 + 空 userData 冒烟 |
+| 内置角色开机即用 | 过 | 空 userData 冒烟，8 态全有画面、四角 `A=0` |
 | Chromium 解 alpha WebM | 过 | 冒烟截图四角 `A=0`、中心 `A=255` |
 | 窗口透明 | 过 | `capturePage` 输出真带 alpha |
-| 8 态真的换画面 | 过 | `idle` vs `working` 像素差 32% |
+| 拖拽能挪 + 位置落盘 | 过 | 合成 60px 拖拽：窗口 2237,1073 → 2183,1046，`settings.json` 同步 |
+| 单击不会把它挪走 | 过 | 合成单击后设置的 mtime 与内容均不变 |
+| 位置 + 比例在重启后恢复 | 过 | 比例 0/50/100 → 窗口 160/320/480px，重启后一致 |
+| 五视图固定面板 | 过 | 900×560 固定，左栏角色常驻；五个视图都在真窗口里截过 |
+| 主题切换不挪布局 | 过 | 切亮/暗只换 CSS 变量，两屏叠图无位移 |
+| 设置文件的容错 | 过 | 5 项单测：缺文件 / 坏 JSON / 非法值 / 落盘读回 / 三档单调 |
+| 8 态真的换画面 | **部分** | `idle` vs `waiting` 差异明显；thinking/working/done/error 四态仍回落 idle（包缺 `working`） |
 | macOS 全部图形行为 | **未验** | 开发机为 Windows |
 
 ---
@@ -135,6 +163,6 @@ apps/desktop/
 |---|---|
 | macOS 侧的 `type:'panel'` / `focusable:false` / `acceptFirstMouse` / `roundedCorners` | 按源码与文档实现，**开发机为 Windows，尚无真机验证** |
 | Windows 独占全屏（DirectX exclusive）之上不显示 | 技术无解，如实标注 |
-| 签名与公证产物 | 必须在 macOS 上构建，且需 Apple Developer 账号 |
+| 签名与公证产物 | 必须在 macOS 上构建，且需 Apple Developer 账号；**内测阶段不做** |
 | 多宠物并存 | 架构已留位（一宠一窗），MVP 只跑一只 |
 | zip 里的符号链接 / 加密条目 | 未处理（`fflate` 不展开符号链接） |

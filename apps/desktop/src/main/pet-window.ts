@@ -77,14 +77,26 @@ export class PetWindow {
     }
 
     this.win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+
+    // 透明窗的 ready-to-show 不保证会来（Windows 上尤其：没有背景可画就不会首绘）。
+    // 所以两条路都铺：事件先到就先显示，事件不来就等 loadFile 完成。
+    this.win.once("ready-to-show", () => this.show());
   }
 
   async load(pageFile: string): Promise<void> {
     await this.win.loadFile(pageFile);
-    this.win.once("ready-to-show", () => {
-      this.win.showInactive(); // 不抢焦点
-      this.startPolling();
-    });
+    // 页面已 load 完就是可以显示了——不要等那一个可能永远不来的事件，
+    // 否则桌面上的结果是：进程在跑、窗口存在、但 invisble。
+    this.show();
+  }
+
+  private shown = false;
+
+  private show(): void {
+    if (this.shown || this.win.isDestroyed()) return;
+    this.shown = true;
+    this.win.showInactive(); // 不抢焦点
+    this.startPolling();
   }
 
   send(cmd: PetCommand): void {
@@ -101,6 +113,14 @@ export class PetWindow {
     const b = this.win.getBounds();
     if (b.width === w && b.height === h) return;
     this.win.setBounds({ x: b.x, y: b.y, width: w, height: h });
+  }
+
+  /** 恢复到上次记住的位置（已夹进 workArea，屏幕拔了也不会飞出去）。 */
+  moveTo(pos: { x: number; y: number }): void {
+    if (this.win.isDestroyed()) return;
+    const b = this.win.getBounds();
+    const clamped = this.clampToWorkArea(pos, b.width, b.height);
+    this.win.setBounds({ ...clamped, width: b.width, height: b.height });
   }
 
   setVideoHitbox(hitbox: Rect | undefined): void {

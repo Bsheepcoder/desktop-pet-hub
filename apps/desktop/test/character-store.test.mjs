@@ -1,12 +1,14 @@
 ﻿import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { zipSync, strToU8 } from "fflate";
 
-import { PackError, importPack, loadInstalled } from "../dist/main/character-store.js";
+import { pickGroup } from "@desktop-pet/core";
+import { PackError, importPack, loadBuiltinCharacter, loadInstalled } from "../dist/main/character-store.js";
 
 function makeManifest(over = {}) {
   return JSON.stringify({
@@ -183,5 +185,128 @@ test("zip 里用反斜杠分隔的条目也能找到（Windows 打 zip 常见）
 test("空目录 loadInstalled 返回 undefined", async () => {
   await withTmp(async (dir) => {
     assert.equal(await loadInstalled(path.join(dir, "nonexistent")), undefined);
+  });
+});
+
+// ── pet-pack-state/1：character-generator-v1 的产品包 ────────────────
+
+function makeStatePack(states = {}) {
+  return JSON.stringify({
+    format: "pet-pack-state/1",
+    character: "大肥鱼",
+    three_view: "three-view.png",
+    states: {
+      idle: { label_zh: "待机", actions: [{ scene: "东张西望", animation: "idle/a.webm", loop: true }] },
+      resting: { label_zh: "休息", actions: [{ scene: "打盹", animation: "resting/b.webm", loop: true }] },
+      feedback: {
+        label_zh: "反馈",
+        actions: [
+          { scene: "放大镜", animation: "feedback/c.webm", loop: true },
+          { scene: "跳跳举手", animation: "feedback/d.webm", loop: true },
+        ],
+      },
+      ...states,
+    },
+  });
+}
+
+test("产品包：states.json 能读，状态词表翻译成 core 认的组名", async () => {
+  await withTmp(async (dir) => {
+    const zip = makeZip({
+      "states.json": makeStatePack(),
+      "idle/a.webm": fakeVideo,
+      "resting/b.webm": fakeVideo,
+      "feedback/c.webm": fakeVideo,
+      "feedback/d.webm": fakeVideo,
+    });
+
+    const c = await importPack(zip, dir);
+    assert.equal(c.view.name, "大肥鱼");
+    assert.equal(c.view.actions.length, 4);
+    // working 是空目录，不进组；resting→rest、feedback→alert 必须翻译
+    assert.deepEqual(c.view.groups, ["alert", "idle", "rest"]);
+
+    const resting = c.view.actions.find((a) => a.name === "打盹");
+    assert.equal(resting?.group, "rest");
+    assert.ok(resting?.url.includes(encodeURIComponent("b.webm")));
+  });
+});
+
+test("产品包：working 是空组时不会凭白多出一个组", async () => {
+  await withTmp(async (dir) => {
+    const zip = makeZip({
+      "states.json": makeStatePack(),
+      "idle/a.webm": fakeVideo,
+      "resting/b.webm": fakeVideo,
+      "feedback/c.webm": fakeVideo,
+      "feedback/d.webm": fakeVideo,
+    });
+    const c = await importPack(zip, dir);
+    assert.ok(!c.view.groups.includes("work"), "没有可用动作的组不该出现");
+  });
+});
+
+/**
+ * 这条是本次改动的核心保障：
+ * 若没有状态词表翻译，大肥鱼在 thinking/working/waiting/done/paused/error
+ * 六个态上会全部回落 idle，看不出它在“干活”还是“发呆”。
+ */
+test("产品包导入后，六个非 idle 态能真的落到不同组", async () => {
+  await withTmp(async (dir) => {
+    const zip = makeZip({
+      "states.json": makeStatePack(),
+      "idle/a.webm": fakeVideo,
+      "resting/b.webm": fakeVideo,
+      "feedback/c.webm": fakeVideo,
+      "feedback/d.webm": fakeVideo,
+    });
+    const c = await importPack(zip, dir);
+    const groups = new Set(c.view.groups);
+
+    assert.equal(pickGroup("paused", groups), "rest");
+    assert.equal(pickGroup("waiting", groups), "alert");
+    assert.equal(pickGroup("idle", groups), "idle");
+  });
+});
+
+// ── 内置角色 ────────────────────────────────────────────────
+
+test("内置角色：已解开的目录能被原地加载（不复制、不写 index.json）", async () => {
+  await withTmp(async (dir) => {
+    const packDir = path.join(dir, "dafiyu");
+    await mkdir(path.join(packDir, "idle"), { recursive: true });
+    await mkdir(path.join(packDir, "resting"), { recursive: true });
+    await mkdir(path.join(packDir, "feedback"), { recursive: true });
+    await writeFile(path.join(packDir, "states.json"), makeStatePack());
+    await writeFile(path.join(packDir, "idle", "a.webm"), fakeVideo);
+    await writeFile(path.join(packDir, "resting", "b.webm"), fakeVideo);
+    await writeFile(path.join(packDir, "feedback", "c.webm"), fakeVideo);
+    await writeFile(path.join(packDir, "feedback", "d.webm"), fakeVideo);
+
+    const c = await loadBuiltinCharacter(dir);
+    assert.ok(c);
+    assert.equal(c.view.id, "builtin_dafiyu");
+    assert.deepEqual(c.view.groups, ["alert", "idle", "rest"]);
+    // 原地引用：URL 指向 resources 目录本身，不是 userData 的拷贝
+    assert.ok(c.view.actions[0]?.url.includes(encodeURIComponent(packDir)));
+    // 原地模式不写 index.json（那是导入包的缓存，内置的不该被缓存过期）
+    assert.equal(existsSync(path.join(packDir, "index.json")), false);
+  });
+});
+
+test("内置角色：目录不存在或无清单时返回 undefined，不抛", async () => {
+  await withTmp(async (dir) => {
+    assert.equal(await loadBuiltinCharacter(path.join(dir, "nope")), undefined);
+
+    await mkdir(path.join(dir, "empty"), { recursive: true });
+    assert.equal(await loadBuiltinCharacter(dir), undefined);
+  });
+});
+
+test("坏的内置角色不拖垮启动", async () => {
+  await withTmp(async (dir) => {
+    await mkdir(path.join(dir, "broken"), { recursive: true });
+    await writeFile(path.join(dir, "broken", "states.json"), "{ not json");
+    assert.equal(await loadBuiltinCharacter(dir), undefined);
   });
 });

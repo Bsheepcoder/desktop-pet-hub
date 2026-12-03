@@ -1,0 +1,161 @@
+{
+	"version": 1,
+	"mode": "app",
+	"input": {
+		"brief": "Control panel for a desktop pet: a normal mode holding three settings, and a debug mode that exposes the 8-state machine, the group fallback chain and the event log.",
+		"screens": [
+			"正常模式（角色已载入）",
+			"正常模式（还没有角色）",
+			"调试模式"
+		],
+		"keep": [],
+		"avoid": [],
+		"product": "desktop"
+	},
+	"seed": 1768347498,
+	"at": "2026-12-03T10:05:01.584Z",
+	"options": [
+		"ladder",
+		"viewfinder",
+		"chain"
+	],
+	"choice": {
+		"proposalId": "ladder"
+	},
+	"allow": [
+		"tell-mono",
+		"tell-gradient",
+		"tell-gradient-text",
+		"tell-shadow",
+		"tell-glass"
+	],
+	"intent": {
+		"stated": {
+			"mood": "像玩具的配套设施，不是后台管理界面",
+			"colour": "暖炭灰底，单一玉色作为\"活着\"的信号",
+			"boldness": "expressive",
+			"preferences": [
+				{
+					"question": "这个「应用面板」要做成什么样？",
+					"answer": "双模式：正常 + 调试"
+				},
+				{
+					"question": "面板整体要多克制？",
+					"answer": "有性格"
+				}
+			]
+		},
+		"questions": [],
+		"answers": null
+	},
+	"obvious": "深灰底 #17181c，蓝色 #4c9aff 做唯一强调，八个状态排成 4×2 的按钮网格、当前态整块涂蓝；上面几张带 1px 边线、8px 圆角的卡片，卡片标题是小号全大写字母加字距；下面一段等宽字体的键值表和事件日志。这就是现在仓库里那块面板的样子。",
+	"proposals": [
+		{
+			"id": "ladder",
+			"name": "阶梯",
+			"idea": "On these screens, the 8-state priority table (waiting 7 … offline 0) becomes the spine of the panel: the states stand in one vertical ladder, and the pet's position on it is the only thing on screen that moves.",
+			"departs": "习惯做法是 4×2 的按钮网格，用一块蓝色涂出\"当前态\"。这里让优先级本身就是布局：八格自下而上按 0→7 排，当前态是梯子上的一枚活扣，而不是一个被涂色的按钮。回落链单独一行贴在梯子右边，因为它才是\"为什么播这个\"的真正答案。",
+			"theme": "dark",
+			"colours": {
+				"ground": "#14120f",
+				"panel": "#1c1a16",
+				"text": "#f3efe7",
+				"muted": "#8f887c",
+				"accent": "#46c39a",
+				"onAccent": "#08130f",
+				"extra": {
+					"line": "#2b2823",
+					"tick": "#4a463d"
+				}
+			},
+			"type": {
+				"display": "Stack Sans Headline",
+				"text": "Stack Sans Text",
+				"class": "geometric"
+			},
+			"layout": "顶部只有角色名和一枚呼吸点，没有标题栏。主体是一根竖梯，八格从地面往上按 0→7；点哪一格就灌哪个状态，不需要额外按钮。梯右边贴着当前态的回落链（think → work → idle），走过几级就亮几段。底部一条固定操作带：缩放、开机自启、退出。调试开关把回落链和事件时钟展开，同一窗口向下长。",
+			"radius": 10,
+			"shell": "topbar",
+			"breaks": "",
+			"devices": [
+				{
+					"device": "mono",
+					"reason": "回落链和组名是机器值，等宽才不会读成文案；也正好把\"梯\"的刻度对齐"
+				}
+			]
+		},
+		{
+			"id": "viewfinder",
+			"name": "取景框",
+			"idea": "On these screens, the character's own master image becomes a held object at the head of the panel — with real light, grain and an edge — so the panel reads as the thing that holds the toy, not a settings dialog.",
+			"departs": "习惯做法把角色名写成一行灰字，面板从上到下全是控件。这里把母图做成真正的实体：一块暖白托盘里压着它，带一道投影和纸纹，字号、颜色、留白全部从它出发。控件退成两行字，因为这块面板上不该有第二个主角。",
+			"theme": "light",
+			"colours": {
+				"ground": "#efeae1",
+				"panel": "#f8f5ef",
+				"text": "#23201b",
+				"muted": "#6f685d",
+				"accent": "#24378f",
+				"onAccent": "#ffffff",
+				"extra": {
+					"grain": "#e6dfd2",
+					"line": "#ded6c8"
+				}
+			},
+			"type": {
+				"display": "Newsreader",
+				"text": "Albert Sans",
+				"class": "serif-display"
+			},
+			"layout": "上半是一块暖白托盘，母图裁成圆角方躺在里面，旁边是角色名和一句它此刻在干什么。中间只有两行：缩放三档用\"小 / 中 / 大\"三个字并排，下面一行文字按钮 开机自启 · 退出 · 调试。没有卡片、没有边线、没有区块标题。切到调试时托盘缩到顶部，下面长出状态的横向点火条和回落链。",
+			"radius": 20,
+			"shell": "full-bleed",
+			"breaks": "",
+			"devices": [
+				{
+					"device": "shadow",
+					"reason": "母图是这块面板上唯一的实体，需要一点离地感才像放着的东西而不是贴图"
+				},
+				{
+					"device": "texture",
+					"reason": "托盘要一层极淡纸纹，否则大块暖白会显成没上色的空区"
+				}
+			]
+		},
+		{
+			"id": "chain",
+			"name": "链路",
+			"idea": "On these screens, the pipeline 收到什么 → 判成什么 → 播哪个组 becomes three columns standing side by side, so a wrong action is located by eye instead of by reading a log.",
+			"departs": "习惯做法把\"当前\"摊成一张六行键值表、事件日志压在最后。这里把同一批数据横过来切成三段，人一眼就能看出是入口错了、裁决错了、还是素材里没这个组——这才是这块面板存在的理由。",
+			"theme": "dark",
+			"colours": {
+				"ground": "#1a2039",
+				"panel": "#212846",
+				"text": "#f4f1ea",
+				"muted": "#9aa3c4",
+				"accent": "#f9a3c0",
+				"onAccent": "#1a2039",
+				"extra": {
+					"dim": "#6a7aa8",
+					"line": "#2e3757"
+				}
+			},
+			"type": {
+				"display": "TikTok Sans",
+				"text": "TikTok Sans",
+				"class": "extended-heavy"
+			},
+			"layout": "顶部一条窄带：角色名 + 一枚实时状态徽标。主体三列等宽，从左到右是入（最近一条事件）、裁（回落链与驻留时钟）、出（正在播的组和文件名），列与列之间只有一道极淡的竖线。底部一条八格横排点火条，当前态那一格亮。正常模式下三列收起，只剩角色 + 三个设置，调试开关把三列推出来。",
+			"radius": 6,
+			"shell": "split",
+			"breaks": "",
+			"devices": [
+				{
+					"device": "tracked-caps",
+					"reason": "入 / 裁 / 出 三个列头是这条链路的骨架，需要跟踪字距才不跟正文混在一起"
+				}
+			]
+		}
+	],
+	"redraws": []
+}

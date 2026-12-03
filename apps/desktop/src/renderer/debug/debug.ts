@@ -1,90 +1,464 @@
 /**
- * 调试面板。
+ * 面板渲染层。
  *
- * 这个面板是本项目的"证据工具"：它把"收到什么 → 判成什么 → 播的哪个组"
- * 三件事同时摆在屏幕上。将来接 Agent 时，判断问题出在观测还是渲染，就看它。
+ * 五块内容（面板 / 角色库 / 插件 / 设置 / 调试）+ 一块空态，共用左栏。
+ * 左栏在 HTML 里、不在任何 view 里，所以这里压根不碰它——只更新母图。
+ *
+ * 三条规矩：
+ *  1. **不持有状态**。所有数字都来自 `DebugStatus`，这里只负责排。
+ *  2. **不编造文案**。回落链、组名、动作名全部照 status 画。
+ *  3. **不显示配置数值**。比例只有一个滑条位置，界面上不出现百分比。
  */
 
-import type { DebugBridge, DebugStatus, UnifiedState } from "../../shared/ipc";
+import type {
+  CharacterSummary,
+  DebugBridge,
+  DebugStatus,
+  PanelView,
+  ThemePref,
+  UnifiedState,
+} from "../../shared/ipc";
 
 const bridge: DebugBridge = window.debug;
 
-const STATE_LABEL: Record<UnifiedState, string> = {
-  offline: "离线",
-  idle: "待机",
-  thinking: "思考",
-  working: "干活",
-  waiting: "等你",
-  done: "完成",
-  paused: "暂停",
-  error: "出错",
+const LABEL: Record<UnifiedState, { name: string; gloss: string }> = {
+  offline: { name: "离线", gloss: "它还没连上" },
+  idle: { name: "待机", gloss: "没新消息，就坐着" },
+  thinking: { name: "思考", gloss: "在琢磨，别催" },
+  working: { name: "干活", gloss: "真的在忙" },
+  waiting: { name: "等你", gloss: "它需要你" },
+  done: { name: "完成", gloss: "刚收尾" },
+  paused: { name: "暂停", gloss: "被叫停了" },
+  error: { name: "出错", gloss: "出事了" },
 };
 
-const statesEl = document.getElementById("states") as HTMLDivElement;
-const logEl = document.getElementById("log") as HTMLDivElement;
-const msgEl = document.getElementById("msg") as HTMLParagraphElement;
+/** 梯子：长度 = 优先级。这是 core 里 STATE_PRIORITY 表的可视化，不是装饰。 */
+const RUNGS: { key: UnifiedState; n: number }[] = [
+  { key: "waiting", n: 7 },
+  { key: "error", n: 6 },
+  { key: "paused", n: 5 },
+  { key: "working", n: 4 },
+  { key: "thinking", n: 3 },
+  { key: "done", n: 2 },
+  { key: "idle", n: 1 },
+  { key: "offline", n: 0 },
+];
 
-const kState = document.getElementById("k-state") as HTMLElement;
-const kPending = document.getElementById("k-pending") as HTMLElement;
-const kGroup = document.getElementById("k-group") as HTMLElement;
-const kAction = document.getElementById("k-action") as HTMLElement;
-const kChar = document.getElementById("k-char") as HTMLElement;
-const kGroups = document.getElementById("k-groups") as HTMLElement;
+const LOG_LIMIT = 30;
+const THEME_ORDER: ThemePref[] = ["auto", "light", "dark"];
 
-const buttons = new Map<UnifiedState, HTMLButtonElement>();
+let latest: DebugStatus | undefined;
+/** 当前显示的视图。初值是 null：HTML 里所有 view 都是 hidden，第一次必须真的去显示一个。 */
+let shownView: PanelView | "empty" | null = null;
 
-for (const [state, label] of Object.entries(STATE_LABEL) as [UnifiedState, string][]) {
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.textContent = label;
-  btn.dataset.state = state;
-  btn.title = state;
-  btn.addEventListener("click", () => bridge.setState(state));
-  statesEl.appendChild(btn);
-  buttons.set(state, btn);
+const $ = <T extends HTMLElement>(id: string): T => {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`缺元素 #${id}`);
+  return el as T;
+};
+
+const viewEls = new Map<string, HTMLElement>();
+for (const el of document.querySelectorAll<HTMLElement>(".view")) {
+  const key = el.dataset.view;
+  if (key) viewEls.set(key, el);
 }
 
-(document.getElementById("import") as HTMLButtonElement).addEventListener("click", async () => {
-  msgEl.classList.remove("warn");
-  msgEl.textContent = "导入中…";
-  const result = await bridge.importPack();
-  msgEl.textContent = result.message;
-  if (!result.ok) msgEl.classList.add("warn");
+// ── 主题 ───────────────────────────────────────────────
+
+const lightQuery = window.matchMedia("(prefers-color-scheme: light)");
+
+function effectiveTheme(pref: ThemePref): "light" | "dark" {
+  if (pref === "light") return "light";
+  if (pref === "dark") return "dark";
+  return lightQuery.matches ? "light" : "dark";
+}
+
+/**
+ * 主题只做一件事：给 <html> 挂或摘 `.light`。
+ * 变量覆盖在 CSS 里，所以这里不需要遍历任何元素。
+ */
+function applyTheme(pref: ThemePref): void {
+  document.documentElement.classList.toggle("light", effectiveTheme(pref) === "light");
+}
+
+lightQuery.addEventListener("change", () => {
+  if (latest?.settings.theme === "auto") applyTheme("auto");
 });
 
-(document.getElementById("flood") as HTMLButtonElement).addEventListener("click", () => {
-  bridge.flood(30);
-});
+// ── 梯子（一次建好，之后只改 data-on） ─────────────────
 
-(document.getElementById("reset") as HTMLButtonElement).addEventListener("click", () => {
-  bridge.setState("idle");
-});
+const rungEls = new Map<UnifiedState, HTMLButtonElement>();
+
+function buildLadder(): void {
+  const host = $("d-ladder");
+  for (const r of RUNGS) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "rung";
+    btn.dataset.on = "0";
+
+    const bar = document.createElement("span");
+    bar.className = "rung-bar";
+    // 宽度编码优先级：30 + n*11 → 离线 30px 最短，等你 107px 最长
+    bar.style.width = `${30 + r.n * 11}px`;
+    const label = document.createElement("span");
+    label.textContent = LABEL[r.key].name;
+    bar.append(label);
+
+    const num = document.createElement("span");
+    num.className = "rung-num";
+    num.textContent = String(r.n);
+
+    const key = document.createElement("span");
+    key.className = "rung-key";
+    key.textContent = r.key;
+
+    btn.append(bar, num, key);
+    btn.addEventListener("click", () => bridge.setState(r.key));
+    host.append(btn);
+    rungEls.set(r.key, btn);
+  }
+}
+
+// ── 渲染 ───────────────────────────────────────────────
 
 function render(status: DebugStatus): void {
-  kState.textContent = `${STATE_LABEL[status.state]} (${status.state})`;
-  kPending.textContent = status.pending ?? "—";
-  kGroup.textContent = status.group ?? "（无可用组，冻结首帧）";
-  kAction.textContent = status.actionFile ?? "—";
-  kChar.textContent = status.character ? `${status.character.name}` : "未导入";
-  kGroups.textContent = status.character?.groups.join(" / ") ?? "—";
+  latest = status;
+  applyTheme(status.settings.theme);
 
-  for (const [state, btn] of buttons) {
-    btn.classList.toggle("active", state === status.state);
+  const view: PanelView | "empty" = status.view === "panel" && !status.character ? "empty" : status.view;
+  show(view);
+  renderStage(status);
+
+  if (view === "panel") renderPanel(status);
+  if (view === "library") renderLibrary(status);
+  if (view === "settings") renderSettings(status);
+  if (view === "debug") renderDebug(status);
+
+  // 两个滑条始终对齐同一个值（同一个设置，两处入口）
+  for (const el of [$<HTMLInputElement>("p-scale"), $<HTMLInputElement>("s-scale")]) {
+    if (document.activeElement !== el) el.value = String(status.settings.scale);
+    paintSlider(el, status.settings.scale);
   }
-
-  logEl.replaceChildren(
-    ...status.log.map((row) => {
-      const div = document.createElement("div");
-      const t = document.createElement("span");
-      t.className = "t";
-      t.textContent = new Date(row.at).toLocaleTimeString("zh-CN", { hour12: false });
-      const m = document.createElement("span");
-      m.textContent = `${row.from} → ${row.to}（${row.reason}）`;
-      div.append(t, m);
-      return div;
-    }),
-  );
 }
 
-bridge.onStatus(render);
-void bridge.getStatus().then(render);
+function show(view: PanelView | "empty"): void {
+  // 只在真的换页时改显隐，避免每次 status 推送都动一次 DOM
+  if (view === shownView) return;
+  shownView = view;
+  for (const [key, el] of viewEls) el.hidden = key !== view;
+}
+
+/** 左栏：只更新母图。空态时换成虚线占位。 */
+function renderStage(status: DebugStatus): void {
+  const img = $<HTMLImageElement>("portrait");
+  const empty = $("stage-empty");
+  const src = status.character?.portrait;
+
+  if (src) {
+    if (img.getAttribute("src") !== src) img.src = src;
+    img.hidden = false;
+    empty.hidden = true;
+  } else {
+    img.hidden = true;
+    empty.hidden = false;
+  }
+}
+
+function renderPanel(status: DebugStatus): void {
+  const c = status.character;
+  const label = LABEL[status.state];
+  $("p-state").textContent = label.name;
+  $("p-gloss").textContent = label.gloss;
+  $("p-dot").classList.toggle("live", status.state !== "offline");
+
+  $("p-name").textContent = c?.name ?? "—";
+  // 身份行写“它是什么”，不写组名——组名是调试视图的词汇，不是用户该读的东西
+  $("p-meta").textContent = c ? (status.characters.find((x) => x.id === c.id)?.builtin ? "内置角色 · 内测版" : "已导入 · 内测版") : "还没有角色";
+  // 只写已经做到的事。互动层还没做，"点一下会看你"这种话现在写就是骗人。
+  $("p-desc").textContent = c
+    ? "住在桌面右下角，拖到哪儿就记在哪儿。"
+    : "导入一个角色包，它就会出现在桌面上。";
+
+  $("p-autostart").setAttribute("aria-checked", String(status.settings.autostart));
+  $("p-autostart-sub").textContent = status.autostartEffective
+    ? "开机后自己出现"
+    : "打包后才真正生效";
+
+  $("p-count").textContent = `${status.characters.length} 个角色`;
+}
+
+function renderLibrary(status: DebugStatus): void {
+  $("l-count").textContent = `${status.characters.length} 个 · 内置 ${status.characters.filter((c) => c.builtin).length}`;
+
+  const list = $("l-list");
+  list.textContent = "";
+
+  for (const c of status.characters) list.append(entryRow(c));
+
+  // 导入永远是最后一行，形状和别的行一样——它也是"库里的一个位置"
+  const importRow = document.createElement("button");
+  importRow.type = "button";
+  importRow.className = "entry dashed";
+  importRow.append(plusThumb(), textBlock("导入角色包", "character-forge/1 或 pet-pack-state/1"));
+  const tail = document.createElement("span");
+  tail.className = "entry-tail";
+  tail.textContent = ".zip";
+  importRow.append(tail);
+  importRow.addEventListener("click", () => void bridge.importPack());
+  list.append(importRow);
+}
+
+function entryRow(c: CharacterSummary): HTMLElement {
+  const row = document.createElement("button");
+  row.type = "button";
+  row.className = "entry";
+
+  if (c.portrait) {
+    const img = document.createElement("img");
+    img.className = "entry-thumb entry-thumb-contain";
+    img.src = c.portrait;
+    img.alt = "";
+    row.append(img);
+  } else {
+    row.append(plusThumb());
+  }
+
+  row.append(
+    textBlock(
+      c.name,
+      `${c.builtin ? "内置" : "已导入"} · ${c.groups.length ? c.groups.join(" / ") : "无动作"}`,
+    ),
+  );
+
+  if (c.active) {
+    const tail = document.createElement("span");
+    tail.className = "entry-tail live";
+    const pip = document.createElement("span");
+    pip.className = "pip";
+    tail.append(pip, document.createTextNode("使用中"));
+    row.append(tail);
+  } else {
+    const tail = document.createElement("span");
+    tail.className = "entry-tail";
+    tail.textContent = "换成它";
+    row.append(tail);
+    row.addEventListener("click", () => void bridge.useCharacter(c.id));
+  }
+
+  return row;
+}
+
+function plusThumb(): HTMLElement {
+  const box = document.createElement("span");
+  box.className = "entry-thumb-empty";
+  box.innerHTML = `<svg class="i i-24"><use href="#i-plus"></use></svg>`;
+  return box;
+}
+
+function textBlock(name: string, note: string): HTMLElement {
+  const wrap = document.createElement("span");
+  wrap.className = "entry-text";
+  const n = document.createElement("span");
+  n.className = "entry-name";
+  n.textContent = name;
+  const d = document.createElement("span");
+  d.className = "entry-note";
+  d.textContent = note;
+  d.title = note;
+  wrap.append(n, d);
+  return wrap;
+}
+
+function renderSettings(status: DebugStatus): void {
+  const seg = $("s-theme");
+  const index = Math.max(0, THEME_ORDER.indexOf(status.settings.theme));
+  const thumb = seg.querySelector<HTMLElement>(".seg-thumb");
+  if (thumb) thumb.style.transform = `translateX(${index * 100}%)`;
+  for (const btn of seg.querySelectorAll<HTMLButtonElement>("button")) {
+    btn.setAttribute("aria-pressed", String(btn.dataset.theme === status.settings.theme));
+  }
+
+  $("s-autostart").setAttribute("aria-checked", String(status.settings.autostart));
+  $("s-autostart-sub").textContent = status.autostartEffective
+    ? "开机后自己出现"
+    : "打包后才真正生效";
+}
+
+function renderDebug(status: DebugStatus): void {
+  const label = LABEL[status.state];
+  $("d-groups").textContent = status.character
+    ? status.character.groups.length
+      ? status.character.groups.join(" / ")
+      : "包里没有可用组"
+    : "无角色";
+
+  for (const [key, btn] of rungEls) btn.dataset.on = key === status.state ? "1" : "0";
+
+  const chain = $("d-chain");
+  chain.textContent = "";
+  const tried = status.tried.length ? status.tried : [status.group ?? "—"];
+  tried.forEach((g, i) => {
+    if (i > 0) {
+      const arrow = document.createElement("span");
+      arrow.className = "chain-arrow";
+      arrow.textContent = "→";
+      chain.append(arrow);
+    }
+    const chip = document.createElement("span");
+    chip.className = "chip";
+    chip.textContent = g;
+    if (g === status.group && status.group !== undefined) chip.classList.add("won");
+    chain.append(chip);
+  });
+
+  const note = $("d-note");
+  note.textContent = "";
+  const wanted = tried[0] ?? "—";
+  if (!status.character) {
+    note.textContent = "还没有角色。导入一个包，这条链才有意义。";
+  } else if (!status.group) {
+    note.textContent = "包里的组一个都对不上，首帧会被冻住。";
+  } else if (status.group !== wanted) {
+    note.append(`「${label.name}」要 `, mono(wanted), "，包里没有；掉到 ", mono(status.group), "。");
+  } else {
+    note.append(`「${label.name}」直接有 `, mono(status.group), " 这个组。");
+  }
+
+  const kv = $("d-kv");
+  kv.textContent = "";
+  const rows: [string, string][] = [
+    ["状态", `${label.name}（${status.state}）`],
+    ["排队", status.pending ? `${LABEL[status.pending].name}（${status.pending}）` : "无"],
+    ["动作组", status.group ?? "无可用组"],
+    ["动作", status.actionFile ?? "—"],
+    ["已有组", status.character ? status.character.groups.join(" / ") : "—"],
+  ];
+  for (const [k, v] of rows) {
+    const row = document.createElement("div");
+    row.className = "kv-row";
+    const kk = document.createElement("span");
+    kk.className = "kv-key";
+    kk.textContent = k;
+    const vv = document.createElement("span");
+    vv.className = "kv-val";
+    vv.textContent = v;
+    vv.title = v;
+    row.append(kk, vv);
+    kv.append(row);
+  }
+
+  const log = $("d-log");
+  log.textContent = "";
+  $("d-log-count").textContent = `${status.log.length} / ${LOG_LIMIT}`;
+  if (status.log.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "log-empty";
+    empty.textContent = "还没有事件。点左边那根梯子试试。";
+    log.append(empty);
+  } else {
+    status.log.forEach((entry, i) => {
+      const row = document.createElement("div");
+      row.className = "log-row";
+      if (i === 0) row.dataset.fresh = "1";
+
+      const at = document.createElement("span");
+      at.className = "log-at";
+      at.textContent = clock(entry.at);
+
+      const move = document.createElement("span");
+      move.className = "log-move";
+      move.append(`${entry.from} → `);
+      const to = document.createElement("span");
+      to.className = "log-to";
+      to.textContent = entry.to;
+      move.append(to);
+
+      const why = document.createElement("span");
+      why.className = "log-why";
+      why.textContent = entry.reason;
+
+      row.append(at, move, why);
+      log.append(row);
+    });
+  }
+}
+
+function mono(text: string): HTMLElement {
+  const el = document.createElement("span");
+  el.className = "mono";
+  el.textContent = text;
+  return el;
+}
+
+function clock(at: number): string {
+  const d = new Date(at);
+  const p = (n: number): string => String(n).padStart(2, "0");
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+/** 滑条的填充比例交给 CSS 变量，thumb 自己不动 */
+function paintSlider(el: HTMLInputElement, pos: number): void {
+  el.style.setProperty("--p", `${pos}%`);
+}
+
+// ── 交互 ───────────────────────────────────────────────
+
+function wire(): void {
+  buildLadder();
+
+  for (const btn of document.querySelectorAll<HTMLElement>("[data-go]")) {
+    btn.addEventListener("click", () => {
+      const view = btn.dataset.go as PanelView | undefined;
+      if (view) void bridge.navigate(view);
+    });
+  }
+
+  // 两个滑条：同一个设置、两处入口。取值直接推给主进程，不再二次确认。
+  for (const el of [$<HTMLInputElement>("p-scale"), $<HTMLInputElement>("s-scale")]) {
+    el.addEventListener("input", () => {
+      const pos = Number(el.value);
+      // 空值/非法值不能当 0 推下去——那会把它缩到一半
+      if (!Number.isFinite(pos)) return;
+      paintSlider(el, pos);
+      for (const other of [$<HTMLInputElement>("p-scale"), $<HTMLInputElement>("s-scale")]) {
+        if (other !== el) {
+          other.value = String(pos);
+          paintSlider(other, pos);
+        }
+      }
+      void bridge.setScale(pos);
+    });
+  }
+
+  for (const btn of $("s-theme").querySelectorAll<HTMLButtonElement>("button")) {
+    btn.addEventListener("click", () => {
+      const theme = btn.dataset.theme as ThemePref | undefined;
+      if (theme) void bridge.setTheme(theme);
+    });
+  }
+
+  for (const [id, key] of [
+    ["p-autostart", "p"],
+    ["s-autostart", "s"],
+  ] as const) {
+    const el = $(id);
+    el.addEventListener("click", () => {
+      const on = el.getAttribute("aria-checked") === "true";
+      void bridge.setAutostart(!on);
+      if (key === "p") $("s-autostart").setAttribute("aria-checked", String(!on));
+      else $("p-autostart").setAttribute("aria-checked", String(!on));
+    });
+  }
+
+  $("e-import").addEventListener("click", () => void bridge.importPack());
+  $("s-quit").addEventListener("click", () => bridge.quit());
+}
+
+async function boot(): Promise<void> {
+  wire();
+  bridge.onStatus((s) => render(s));
+  render(await bridge.getStatus());
+}
+
+void boot();

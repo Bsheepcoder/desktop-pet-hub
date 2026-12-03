@@ -1,10 +1,16 @@
 /**
- * 调试面板的 preload。
+ * 面板的 preload。白名单只有这几个方法——渲染层拿不到 ipcRenderer 本身。
  */
 
 import { contextBridge, ipcRenderer } from "electron";
 
-import type { DebugBridge, DebugStatus, UnifiedState } from "../shared/ipc";
+import type {
+  DebugBridge,
+  DebugStatus,
+  PanelView,
+  ThemePref,
+  UnifiedState,
+} from "../shared/ipc";
 
 const bridge: DebugBridge = {
   setState: (state: UnifiedState) => {
@@ -17,7 +23,22 @@ const bridge: DebugBridge = {
   onStatus: (cb) => {
     ipcRenderer.on("debug:status", (_e, s: DebugStatus) => cb(s));
   },
+  navigate: (view: PanelView) => ipcRenderer.invoke("panel:view", view) as Promise<DebugStatus>,
+  setTheme: (theme: ThemePref) => ipcRenderer.invoke("settings:theme", theme) as Promise<DebugStatus>,
+  setScale: (pos: number) => ipcRenderer.invoke("settings:scale", pos) as Promise<DebugStatus>,
+  setAutostart: (on: boolean) =>
+    ipcRenderer.invoke("settings:autostart", on) as Promise<DebugStatus>,
+  useCharacter: (id: string) => ipcRenderer.invoke("characters:use", id) as Promise<DebugStatus>,
   importPack: () => ipcRenderer.invoke("debug:import") as Promise<{ ok: boolean; message: string }>,
+  checkUpdate: () => ipcRenderer.invoke("update:check") as Promise<DebugStatus>,
+  applyUpdate: () =>
+    ipcRenderer.invoke("update:apply") as Promise<{
+      ok: boolean;
+      message: string;
+      restarted: boolean;
+    }>,
+  closePanel: () => ipcRenderer.send("panel:close"),
+  quit: () => ipcRenderer.send("app:quit"),
 };
 
 contextBridge.exposeInMainWorld("debug", bridge);

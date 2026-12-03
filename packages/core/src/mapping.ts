@@ -17,7 +17,9 @@ export const DEFAULT_GROUP_MAPPING: GroupMapping = {
   working: ["work", "think", "idle"],
   waiting: ["alert", "work", "idle"],
   done: ["done", "idle"],
-  paused: ["idle"],
+  // `rest` 是后加的组名（打盹 / 休息）。只有显式提供它的包才会走到这里，
+  // 老包没有这个组，回落链的下一位仍是 idle，行为不变。
+  paused: ["rest", "idle"],
   error: ["error", "idle"],
 };
 

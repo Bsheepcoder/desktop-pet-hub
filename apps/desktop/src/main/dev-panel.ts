@@ -1,7 +1,13 @@
 /**
- * 设置 / 调试面板窗口。
+ * 应用面板。**一个固定窗口，五个视图**。
  *
- * 它同时是 MVP 的验收工具："没有 Agent 也能验证兼容性"这句话靠它成立。
+ * 四条尺寸规则（改之前先读）：
+ *  1. **窗口尺寸固定 900×560**。切视图不改变窗口，所以左栏的角色永远是同一块、
+ *     同一个位置——"所有面板左侧不变"是这么落地的，不是靠每个视图自己画一遍。
+ *  2. **无边框**。不要系统标题栏：它是这个产品里唯一一块"不属于这里"的灰。
+ *     拖拽靠页面顶部一条 `-webkit-app-region: drag` 的窄带，关闭按钮在右上角。
+ *  3. **左栏由页面画，不由主进程画**。主进程只管窗口多大。
+ *  4. `useContentSize`：这 900×560 是内容区。
  */
 
 import { BrowserWindow, dialog } from "electron";
@@ -10,9 +16,16 @@ import path from "node:path";
 
 import { PackError, importPack } from "./character-store";
 import type { StateHost } from "./state-host";
+import type { CharacterSummary, DebugStatus, PanelView } from "../shared/ipc";
+
+const WIDTH = 900;
+const HEIGHT = 560;
 
 export class DevPanel {
   private win: BrowserWindow | undefined;
+  private view: PanelView = "panel";
+  /** 渲染层入口。热更新后会指向 userData 里的那份。 */
+  private htmlPath: string;
 
   constructor(
     private readonly opts: {
@@ -21,35 +34,86 @@ export class DevPanel {
       charactersRoot: string;
       host: StateHost;
       onCharacterImported: () => void;
+      /** 角色清单由主进程装配（要读两处目录，还要标出当前在用哪只）。 */
+      listCharacters: () => Promise<CharacterSummary[]>;
     },
-  ) {}
+  ) {
+    this.htmlPath = opts.htmlPath;
+  }
 
-  open(): void {
+  open(view?: PanelView): void {
+    if (view) this.view = view;
+
     if (this.win && !this.win.isDestroyed()) {
       this.win.show();
       this.win.focus();
+      void this.pushStatus();
       return;
     }
 
     this.win = new BrowserWindow({
-      width: 560,
-      height: 760,
-      title: "Desktop Pet — 调试面板",
+      width: WIDTH,
+      height: HEIGHT,
+      useContentSize: true,
+      // 无系统标题栏：顶部那条灰和这个产品无关。拖拽与关闭由页面自己提供。
+      frame: false,
+      resizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      title: "Desktop Pet",
       show: false,
+      backgroundColor: "#131210",
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,
+        // 被遗住时 Chromium 会降频：状态推送会卡、主题过渡会停在半途。
+        backgroundThrottling: false,
         preload: this.opts.preloadPath,
       },
     });
 
     this.win.setMenuBarVisibility(false);
-    this.win.once("ready-to-show", () => this.win?.show());
-    void this.win.loadFile(this.opts.htmlPath);
-    this.win.webContents.on("did-finish-load", () => this.pushStatus());
+    // 和桌宠窗同一个坑：`ready-to-show` 不保证会来。两条路都铺。
+    this.win.once("ready-to-show", () => this.show());
+    void this.win.loadFile(this.htmlPath);
+    this.win.webContents.on("did-finish-load", () => {
+      this.show();
+      void this.pushStatus();
+    });
     this.win.on("closed", () => {
       this.win = undefined;
+      this.shown = false;
     });
+  }
+
+  private shown = false;
+
+  private show(): void {
+    if (this.shown || !this.win || this.win.isDestroyed()) return;
+    this.shown = true;
+    this.win.show();
+    this.win.focus();
+  }
+
+  getView(): PanelView {
+    return this.view;
+  }
+
+  setView(view: PanelView): void {
+    this.view = view;
+    void this.pushStatus();
+  }
+
+  /** 热更新后重新加载渲染层（不重建窗口，位置与尺寸不变）。 */
+  reload(htmlPath?: string): void {
+    if (htmlPath) this.htmlPath = htmlPath;
+    if (!this.win || this.win.isDestroyed()) return;
+    this.shown = false;
+    void this.win.loadFile(this.htmlPath);
+  }
+
+  close(): void {
+    if (this.win && !this.win.isDestroyed()) this.win.close();
   }
 
   /** 弹出文件选择 → 导入 → 通知主流程。 */
@@ -73,21 +137,49 @@ export class DevPanel {
       const bytes = await readFile(file);
       const character = await importPack(new Uint8Array(bytes), this.opts.charactersRoot);
       this.opts.host.setCharacter(character);
+      this.invalidateCharacters();
       this.opts.onCharacterImported();
-      this.pushStatus();
+      void this.pushStatus();
       return {
         ok: true,
         message: `已导入：${character.view.name}（${character.view.actions.length} 个动作，组：${character.view.groups.join(" / ")}）`,
       };
     } catch (e) {
       const message = e instanceof PackError ? e.message : `导入失败：${String(e)}`;
-      this.pushStatus();
+      void this.pushStatus();
       return { ok: false, message };
     }
   }
 
-  pushStatus(): void {
+  /**
+   * 组装完整状态：宿主的裁决结果 + 面板自己的两样东西（视图、角色清单）。
+   *
+   * 角色清单会读盘（内置角色要扫目录），而状态每 100ms 就可能推一次，
+   * 所以缓存 1 秒：只有真的导入/切换角色时才需要重读。
+   */
+  private cache: { at: number; list: CharacterSummary[] } | undefined;
+
+  async build(): Promise<DebugStatus> {
+    const now = Date.now();
+    if (!this.cache || now - this.cache.at > 1000) {
+      this.cache = { at: now, list: await this.opts.listCharacters() };
+    }
+    return {
+      ...this.opts.host.status(),
+      view: this.view,
+      characters: this.cache.list,
+    };
+  }
+
+  /** 角色集合变了（导入 / 切换）时手动失效，不必等缓存过期。 */
+  invalidateCharacters(): void {
+    this.cache = undefined;
+  }
+
+  async pushStatus(): Promise<void> {
     if (!this.win || this.win.isDestroyed()) return;
-    this.win.webContents.send("debug:status", this.opts.host.status());
+    const status = await this.build();
+    if (!this.win || this.win.isDestroyed()) return;
+    this.win.webContents.send("debug:status", status);
   }
 }
